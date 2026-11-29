@@ -1,0 +1,29 @@
+# The parts of Hermes' config.yaml that vw-exec needs. Merge them into your
+# existing `terminal:` and `skills:` sections; everything else is left out.
+
+terminal:
+  backend: docker
+  docker_image: your-sandbox-image:tag   # built with the lines in ./Dockerfile
+
+  # Each terminal tool call runs in a fresh shell, so bw's login and
+  # vw-exec's cached session key must live on a volume that persists
+  # between calls. Otherwise every command logs in and unlocks again.
+  docker_volumes:
+    - "/srv/hermes/workspace:/workspace"
+
+  # Not secret: where bw and vw-exec keep their state, and the server URL.
+  docker_env:
+    BITWARDENCLI_APPDATA_DIR: "/workspace/.bw"
+    VW_EXEC_CACHE_DIR: "/workspace/.bw"
+    BW_SERVER: "https://vault.example.com"
+
+  # Secret: forwarded BY NAME from the Hermes process's environment (its .env),
+  # so the values are never written in this file. See ./env.example.
+  docker_forward_env:
+    - "BW_CLIENTID"
+    - "BW_CLIENTSECRET"
+    - "BW_PASSWORD"
+
+skills:
+  external_dirs:
+    - "/opt/hermes-skills"   # holds ./skills/vaultwarden/
