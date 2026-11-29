@@ -22,6 +22,8 @@
 #                          ${XDG_CACHE_HOME:-$HOME/.cache}/vw-exec). Set it
 #                          to an empty string to cache nothing.
 #   VW_EXEC_SYNC           Set to 0 to skip the `bw sync` before each run.
+#   VW_EXEC_LOCK_WAIT      Seconds to wait for another run's unlock before
+#                          taking its lock over (default 30).
 #
 # The command gets the current environment, plus the injected names, minus
 # BW_SESSION, BW_CLIENTID, BW_CLIENTSECRET and the master password variable.
@@ -46,6 +48,11 @@ norm_url() {
     case "$_vw_u" in *://*) ;; ?*) _vw_u="https://$_vw_u" ;; esac
     printf '%s' "$_vw_u"
 }
+# The lock is a symlink whose target names its owner as pid@host: creating a
+# symlink is atomic, and the owner is recorded in the same step.
+# shellcheck disable=SC2012 # readlink isn't POSIX; the target is pid@host, no odd characters
+lock_owner() { ls -ld "$_vw_lock" 2>/dev/null | sed -n 's/.* -> //p'; }
+release_lock() { [ "$(lock_owner)" != "$_vw_me" ] || rm -f "$_vw_lock"; }
 status_now() {
     _vw_st="$(bwc status 2>/dev/null)" || _vw_st=""
     _vw_status="$(printf '%s' "$_vw_st" | sed -n 's/.*"status":"\([a-z]*\)".*/\1/p')"
@@ -76,6 +83,7 @@ while [ $# -gt 0 ]; do
             case "$_vw_names " in *" $_vw_name "*) die "$_vw_name is given more than once" ;; esac
             [ -n "$_vw_item" ] || die "-e $_vw_name= names no item"
             case "$_vw_item" in *"$_vw_nl"*) die "item names may not contain a newline" ;; esac
+            case "$_vw_item" in -*) die "item '$_vw_item' starts with '-', which bw would read as an option: use its id" ;; esac
             _vw_pairs="$_vw_pairs$2$_vw_nl" _vw_count=$((_vw_count + 1)) _vw_names="$_vw_names $_vw_name"
             shift 2 ;;
         --) _vw_sep=1; shift; break ;;
@@ -96,77 +104,103 @@ fi
 _vw_session_file="${_vw_cache:+$_vw_cache/session}"
 if [ -n "$_vw_cache" ] && [ -d "$_vw_cache" ]; then
     # A directory others can write to would let them swap the key file.
-    case "$(ls -ld "$_vw_cache")" in
+    case "$(ls -ldL "$_vw_cache")" in
         ?????w????* | ????????w?*) die "$_vw_cache is writable by others; use a private directory" ;;
     esac
 fi
 
 # --- Log in and unlock, idempotently -----------------------------------------
-# Order: an unlocked BW_SESSION, then the cached key, then a fresh unlock.
-status_now
-if [ "$_vw_status" = locked ] && [ -n "$_vw_session_file" ] && [ -r "$_vw_session_file" ]; then
+# Order: an unlocked BW_SESSION, then the cached key, then a fresh login and
+# unlock. A failed cached key leaves BW_SESSION and the status as they were.
+try_cached() {
+    [ -n "$_vw_session_file" ] && [ -r "$_vw_session_file" ] || return 0
     _vw_given="${BW_SESSION-}" _vw_had_given="${BW_SESSION+set}"
+    _vw_was="$_vw_status" _vw_was_server="$_vw_server"
     BW_SESSION="$(cat "$_vw_session_file")"
     export BW_SESSION
     status_now
-    if [ "$_vw_status" != unlocked ]; then
-        if [ -n "$_vw_had_given" ]; then BW_SESSION="$_vw_given"; else unset BW_SESSION; fi
+    [ "$_vw_status" != unlocked ] || return 0
+    if [ -n "$_vw_had_given" ]; then BW_SESSION="$_vw_given"; else unset BW_SESSION; fi
+    _vw_status="$_vw_was" _vw_server="$_vw_was_server"
+}
+server_ok() {
+    [ -z "${BW_SERVER:-}" ] || [ "$_vw_status" = unauthenticated ] ||
+        [ "$(norm_url "$_vw_server")" = "$(norm_url "$BW_SERVER")" ]
+}
+
+# Logging in and unlocking change state every run shares: an unlock
+# invalidates every earlier session key, and a second login fails while the
+# first holds. So concurrent runs take turns, through a lock in the cache
+# directory. A lock whose owner is a dead process on this host is taken over
+# at once. One from another host (another container sharing the cache) can't
+# be checked, so it is taken over after VW_EXEC_LOCK_WAIT seconds.
+_vw_lock=""
+acquire_lock() {
+    [ -n "$_vw_cache" ] || return 0
+    (umask 077 && mkdir -p "$_vw_cache") || die "could not create $_vw_cache"
+    [ -w "$_vw_cache" ] || die "can't write to $_vw_cache"
+    _vw_lock="$_vw_cache/lock" _vw_me="$$@$(uname -n)" _vw_waited=0
+    _vw_wait="${VW_EXEC_LOCK_WAIT:-30}"
+    case "$_vw_wait" in "" | *[!0-9]*) die "VW_EXEC_LOCK_WAIT must be a whole number of seconds" ;; esac
+    # ln would create the link inside a directory of that name.
+    if [ -e "$_vw_lock" ] && [ ! -L "$_vw_lock" ]; then
+        die "$_vw_lock exists and is not a vw-exec lock; remove it"
     fi
-fi
-
-_vw_have_key=0
-[ -n "${BW_CLIENTID:-}" ] && [ -n "${BW_CLIENTSECRET:-}" ] && _vw_have_key=1
-
-if [ -n "${BW_SERVER:-}" ] && [ "$_vw_status" != unauthenticated ] &&
-    [ "$(norm_url "$_vw_server")" != "$(norm_url "$BW_SERVER")" ]; then
-    # Check before logging out, so a login we can't replace is left alone.
-    [ "$_vw_have_key" = 1 ] ||
-        die "bw is logged in to $_vw_server, not $BW_SERVER: log in there, or set BW_CLIENTID and BW_CLIENTSECRET"
-    bwc logout >/dev/null 2>&1 || true
-    _vw_status=unauthenticated
-fi
-
-if [ "$_vw_status" = unauthenticated ]; then
-    [ "$_vw_have_key" = 1 ] ||
-        die "bw is not logged in: run 'bw login', or set BW_CLIENTID and BW_CLIENTSECRET"
-    if [ -n "${BW_SERVER:-}" ]; then
-        bwc config server "$BW_SERVER" >/dev/null 2>&1 || die "could not point bw at $BW_SERVER"
-    fi
-    bwc login --apikey --quiet >/dev/null 2>&1 || die "API key login failed"
-    _vw_status=locked
-fi
-
-if [ "$_vw_status" != unlocked ]; then
-    eval "_vw_pw=\${$_vw_pwvar:-}"
-    [ -n "$_vw_pw" ] || die "the vault is locked: set $_vw_pwvar, or export BW_SESSION=\"\$(bw unlock --raw)\""
-    unset _vw_pw
-    # Each unlock invalidates every earlier session key, so concurrent runs
-    # take turns: mkdir is atomic. The lock holds the owner's pid, so a lock
-    # left by a run that died is taken over.
-    _vw_lock=""
-    if [ -n "$_vw_cache" ]; then
-        (umask 077 && mkdir -p "$_vw_cache") || die "could not create $_vw_cache"
-        _vw_lock="$_vw_cache/lock" _vw_tries=0
-        until mkdir "$_vw_lock" 2>/dev/null; do
-            _vw_owner="$(cat "$_vw_lock/pid" 2>/dev/null || true)"
-            if [ -n "$_vw_owner" ] && ! kill -0 "$_vw_owner" 2>/dev/null; then
-                rm -f "$_vw_lock/pid"; rmdir "$_vw_lock" 2>/dev/null || true
-                continue
-            fi
-            _vw_tries=$((_vw_tries + 1))
-            [ "$_vw_tries" -le 60 ] || die "timed out waiting for another vw-exec to unlock ($_vw_lock)"
-            sleep 1
-        done
-        echo $$ >"$_vw_lock/pid"
-        trap 'rm -f "$_vw_lock/pid"; rmdir "$_vw_lock" 2>/dev/null' EXIT
-        # Another run may have unlocked while this one waited.
-        if [ -r "$_vw_session_file" ]; then
-            BW_SESSION="$(cat "$_vw_session_file")"
-            export BW_SESSION
-            status_now
+    until ln -s "$_vw_me" "$_vw_lock" 2>/dev/null; do
+        [ -L "$_vw_lock" ] || die "could not create the lock $_vw_lock"
+        _vw_owner="$(lock_owner)" _vw_stale=0
+        case "$_vw_owner" in
+            *@"$(uname -n)") kill -0 "${_vw_owner%%@*}" 2>/dev/null || _vw_stale=1 ;;
+        esac
+        [ "$_vw_waited" -lt "$_vw_wait" ] || _vw_stale=1
+        if [ "$_vw_stale" = 1 ]; then
+            # Only if it is still the lock that was judged stale.
+            [ "$(lock_owner)" != "$_vw_owner" ] || rm -f "$_vw_lock"
+            _vw_waited=0
+            continue
         fi
+        sleep 1
+        _vw_waited=$((_vw_waited + 1))
+    done
+    trap release_lock EXIT
+}
+
+status_now
+[ "$_vw_status" != locked ] || try_cached
+
+if [ "$_vw_status" != unlocked ] || ! server_ok; then
+    acquire_lock
+    if [ -n "$_vw_lock" ]; then
+        # Another run may have logged in and unlocked while this one waited.
+        status_now
+        [ "$_vw_status" != locked ] || try_cached
     fi
+
+    _vw_have_key=0
+    [ -n "${BW_CLIENTID:-}" ] && [ -n "${BW_CLIENTSECRET:-}" ] && _vw_have_key=1
+
+    if ! server_ok; then
+        # Checked before logging out, so a login that can't be replaced is left alone.
+        [ "$_vw_have_key" = 1 ] ||
+            die "bw is logged in to $_vw_server, not $BW_SERVER: log in there, or set BW_CLIENTID and BW_CLIENTSECRET"
+        bwc logout >/dev/null 2>&1 || true
+        _vw_status=unauthenticated
+    fi
+
+    if [ "$_vw_status" = unauthenticated ]; then
+        [ "$_vw_have_key" = 1 ] ||
+            die "bw is not logged in: run 'bw login', or set BW_CLIENTID and BW_CLIENTSECRET"
+        if [ -n "${BW_SERVER:-}" ]; then
+            bwc config server "$BW_SERVER" >/dev/null 2>&1 || die "could not point bw at $BW_SERVER"
+        fi
+        bwc login --apikey --quiet >/dev/null 2>&1 || die "API key login failed"
+        _vw_status=locked
+    fi
+
     if [ "$_vw_status" != unlocked ]; then
+        eval "_vw_pw=\${$_vw_pwvar:-}"
+        [ -n "$_vw_pw" ] || die "the vault is locked: set $_vw_pwvar, or export BW_SESSION=\"\$(bw unlock --raw)\""
+        unset _vw_pw
         BW_SESSION="$(bwc unlock --passwordenv "$_vw_pwvar" --raw 2>/dev/null)" && [ -n "$BW_SESSION" ] ||
             die "unlock failed (wrong master password in $_vw_pwvar?)"
         export BW_SESSION
@@ -180,8 +214,9 @@ if [ "$_vw_status" != unlocked ]; then
             fi
         fi
     fi
+
     if [ -n "$_vw_lock" ]; then
-        rm -f "$_vw_lock/pid"; rmdir "$_vw_lock" 2>/dev/null || true
+        release_lock
         trap - EXIT
     fi
 fi
@@ -227,24 +262,8 @@ set +f
 
 # --- Run ---------------------------------------------------------------------
 unset BW_SESSION BW_CLIENTID BW_CLIENTSECRET "$_vw_pwvar"
-[ "$_vw_quiet" = 1 ] && exec "$@"
-
-# The command runs as a child so the summary can follow it. A signal sent to
-# vw-exec is passed on, so the command (which holds the secrets) never
-# outlives it. An asynchronous command gets stdin from /dev/null unless it is
-# redirected explicitly, and dash and busybox ignore a plain 0<&0, so stdin is
-# passed through a spare descriptor.
-exec 9<&0
-"$@" 0<&9 9<&- &
-_vw_child=$!
-exec 9<&-
-trap 'kill -TERM "$_vw_child" 2>/dev/null' TERM
-trap 'kill -INT "$_vw_child" 2>/dev/null' INT
-trap 'kill -HUP "$_vw_child" 2>/dev/null' HUP
-while :; do
-    _vw_rc=0
-    wait "$_vw_child" || _vw_rc=$?
-    kill -0 "$_vw_child" 2>/dev/null || break
-done
-echo "vw-exec: injected $_vw_count variable(s):$_vw_names; command exited $_vw_rc" >&2
-exit "$_vw_rc"
+# vw-exec replaces itself with the command, so signals, stdin and the exit
+# status all behave exactly as if the command had been run directly. That is
+# why the summary comes first: nothing of vw-exec is left to print one after.
+[ "$_vw_quiet" = 1 ] || echo "vw-exec: injected $_vw_count variable(s):$_vw_names" >&2
+exec "$@"

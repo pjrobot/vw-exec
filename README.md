@@ -54,21 +54,22 @@ vw-exec [-q] -e NAME=ITEM [-e NAME=ITEM ...] -- command [args...]
   -q            Don't print the summary line on stderr.
 ```
 
-The `--` is required. Unless you pass `-q`, vw-exec prints one line on stderr after the command
-ends, naming the variables it set and never their values:
+The `--` is required. Unless you pass `-q`, vw-exec prints one line on stderr just before the
+command starts, naming the variables it set and never their values:
 
 ```
-vw-exec: injected 2 variable(s): DB_PASSWORD API_TOKEN; command exited 0
+vw-exec: injected 2 variable(s): DB_PASSWORD API_TOKEN
 ```
 
-The command's exit status is vw-exec's exit status. A signal sent to vw-exec (`TERM`, `INT`,
-`HUP`) is passed on to the command, so the command never outlives it. With `-q`, vw-exec
-replaces itself with the command, so there is nothing to outlive.
+Then vw-exec replaces itself with the command (`exec`). Signals, Ctrl-C included, go straight to
+the command, stdin and every other open descriptor are the command's own, and the exit status
+is the command's. Nothing of vw-exec is left running beside it.
 
 A name may be given once. Names vw-exec needs for itself are refused: `BW_SESSION`,
 `BW_CLIENTID`, `BW_CLIENTSECRET`, the master password variable, `IFS`, and anything starting
 `_vw_`. Nothing is exported until every item has been read, so an injected `PATH` can't change
-which `bw` runs.
+which `bw` runs. An item name starting with `-` is refused, because bw would read it as an
+option. Use the item's id instead.
 
 ### Unlocking
 
@@ -89,10 +90,13 @@ local copy is used. Set `VW_EXEC_SYNC=0` to skip the sync.
 
 Every `bw` call is made with `--nointeraction`, so bw never waits for input nobody can see.
 
-**One unlock at a time.** Each `bw unlock` invalidates every earlier session key for that bw
-data directory. vw-exec takes a lock in the cache directory around its own unlock, so
-concurrent runs take turns and reuse each other's key. But it can't coordinate with anything
-else. An unlock by vw-exec ends a `BW_SESSION` you hold in another terminal on the same data
+**One login and unlock at a time.** Each `bw unlock` invalidates every earlier session key for
+that bw data directory, and a second login fails while the first holds. So vw-exec takes a lock
+in the cache directory around its own login and unlock, and concurrent runs take turns and
+reuse each other's key. The lock is a symlink naming its owner as `pid@host`. A lock left by a
+dead process on the same host is taken over at once. A lock from another host, such as
+another container sharing the cache, can't be checked, so it is taken over after
+`VW_EXEC_LOCK_WAIT` seconds. vw-exec can't coordinate with anything else. An unlock by vw-exec ends a `BW_SESSION` you hold in another terminal on the same data
 directory, and the reverse. If that happens mid-run, vw-exec says so rather than reporting a
 missing item. Give vw-exec its own `BITWARDENCLI_APPDATA_DIR` if you also use `bw` by hand.
 
@@ -103,6 +107,7 @@ missing item. Give vw-exec its own `BITWARDENCLI_APPDATA_DIR` if you also use `b
 | `VW_EXEC_PASSWORD_ENV` | Name of the variable that holds the master password. Default `BW_PASSWORD`. |
 | `VW_EXEC_CACHE_DIR` | Where the session key is cached. Default `$XDG_CACHE_HOME/vw-exec`, or `$HOME/.cache/vw-exec`. Set it to an empty string to cache nothing. With neither `XDG_CACHE_HOME` nor `HOME` set, nothing is cached. |
 | `VW_EXEC_SYNC` | `0` skips the `bw sync` before each run. |
+| `VW_EXEC_LOCK_WAIT` | Seconds to wait for another run's login and unlock before taking its lock over. Default 30. |
 
 `bw` keeps its own state in `BITWARDENCLI_APPDATA_DIR`, if you set it. vw-exec leaves that to
 you.

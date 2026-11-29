@@ -84,7 +84,7 @@ mode() { ls -ld "$1" | cut -c1-10; }
         run --separate-stderr "$VW_EXEC" -e "$name=db" -- sh -c "printf %s \"\$$name\" >\"\$OUT\""
         [ "$status" -eq 0 ] || { echo "failed for $name: $stderr"; return 1; }
         [ "$(cat "$OUT")" = "$DB_VALUE" ] || { echo "child missed $name"; return 1; }
-        [ "$stderr" = "vw-exec: injected 1 variable(s): $name; command exited 0" ] ||
+        [ "$stderr" = "vw-exec: injected 1 variable(s): $name" ] ||
             { echo "summary for $name: $stderr"; return 1; }
         refute_leak
     done
@@ -100,7 +100,7 @@ mode() { ls -ld "$1" | cut -c1-10; }
     run --separate-stderr "$VW_EXEC" -e DB=db -e NAS="NAS admin" -- true
     [ "$status" -eq 0 ]
     [ "$output" = "" ]
-    [ "$stderr" = "vw-exec: injected 2 variable(s): DB NAS; command exited 0" ]
+    [ "$stderr" = "vw-exec: injected 2 variable(s): DB NAS" ]
 }
 
 @test "-q prints nothing of its own" {
@@ -113,8 +113,16 @@ mode() { ls -ld "$1" | cut -c1-10; }
     run --separate-stderr "$VW_EXEC" -e DB=db -- sh -c 'cat; echo err >&2; exit 3' <<<"from stdin"
     [ "$status" -eq 3 ]
     [ "$output" = "from stdin" ]
-    [ "${stderr%%$'\n'*}" = err ]
-    [[ "$stderr" == *"command exited 3" ]]
+    [ "$stderr" = "vw-exec: injected 1 variable(s): DB"$'\n'"err" ]
+}
+
+@test "a closed stdin or an inherited descriptor reaches the command untouched" {
+    run "$VW_EXEC" -q -e DB=db -- echo ran <&-
+    [ "$status" -eq 0 ]
+    [ "$output" = ran ]
+    echo through-fd-9 >"$BATS_TEST_TMPDIR/nine"
+    run "$VW_EXEC" -q -e DB=db -- sh -c 'cat <&9' 9<"$BATS_TEST_TMPDIR/nine"
+    [ "$output" = through-fd-9 ]
 }
 
 @test "-q passes the exit status through too" {
@@ -129,16 +137,27 @@ mode() { ls -ld "$1" | cut -c1-10; }
     [ "$(cat "$OUT")" = "unset unset unset unset" ]
 }
 
-@test "a signal to vw-exec is passed on, so the child doesn't outlive it" {
-    "$VW_EXEC" -e DB=db -- sh -c 'echo $$ >"$OUT"; exec sleep 30' 3>&- &
+# A background job of a non-interactive shell starts with INT and QUIT
+# ignored. env --default-signal restores them, as a terminal would have them.
+signal_reaches_command() { # signal, extra vw-exec args...
+    sig="$1"; shift
+    env --default-signal=INT,QUIT "$VW_EXEC" "$@" -e DB=db -- \
+        sh -c 'trap "exit 7" '"$sig"'; echo ready >"$OUT"; while :; do sleep 0.1; done' 3>&- 2>/dev/null &
     pid=$!
-    for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$OUT" ] && break; sleep 0.5; done
-    child="$(cat "$OUT")"
-    kill -TERM "$pid"
-    wait "$pid" || true
-    sleep 0.5
-    run kill -0 "$child"
-    [ "$status" -ne 0 ]
+    for _ in $(seq 50); do [ -s "$OUT" ] && break; sleep 0.1; done
+    [ -s "$OUT" ] || { echo "command never started"; return 1; }
+    kill -s "$sig" "$pid"
+    rc=0
+    wait "$pid" || rc=$?
+    rm -f "$OUT"
+    [ "$rc" -eq 7 ] || { echo "$sig with '$*': exit $rc"; return 1; }
+}
+
+@test "signals reach the command, Ctrl-C included" {
+    for sig in INT TERM HUP QUIT; do
+        signal_reaches_command "$sig"
+        signal_reaches_command "$sig" -q
+    done
 }
 
 # --- Login, unlock and the cache ----------------------------------------------
@@ -152,7 +171,7 @@ mode() { ls -ld "$1" | cut -c1-10; }
     [ "$(calls unlock)" -eq 1 ]
     [ "$(mode "$VW_EXEC_CACHE_DIR/session")" = "-rw-------" ]
     [ "$(mode "$VW_EXEC_CACHE_DIR")" = "drwx------" ]
-    [ ! -e "$VW_EXEC_CACHE_DIR/lock" ]
+    [ ! -L "$VW_EXEC_CACHE_DIR/lock" ]
 }
 
 @test "syncs on every run, not only after an unlock" {
@@ -175,10 +194,30 @@ mode() { ls -ld "$1" | cut -c1-10; }
 
 @test "a cache directory others can write to is refused" {
     mkdir -m 700 "$VW_EXEC_CACHE_DIR"
-    chmod 777 "$VW_EXEC_CACHE_DIR"
+    for m in 777 770 702; do
+        chmod "$m" "$VW_EXEC_CACHE_DIR"
+        run --separate-stderr "$VW_EXEC" -q -e DB=db -- true
+        [ "$status" -eq 1 ] || { echo "accepted mode $m"; return 1; }
+        [[ "$stderr" == *"writable by others"* ]]
+    done
+}
+
+@test "a symlink to a private cache directory is accepted" {
+    mkdir -m 700 "$BATS_TEST_TMPDIR/real-cache"
+    ln -s "$BATS_TEST_TMPDIR/real-cache" "$VW_EXEC_CACHE_DIR"
+    run --separate-stderr "$VW_EXEC" -q -e DB=db -- true
+    [ "$status" -eq 0 ]
+    [ -f "$BATS_TEST_TMPDIR/real-cache/session" ]
+}
+
+@test "a cache directory vw-exec can't write to fails at once" {
+    [ "$(id -u)" != 0 ] || skip "root can write anywhere"
+    mkdir -m 500 "$VW_EXEC_CACHE_DIR"
+    SECONDS=0
     run --separate-stderr "$VW_EXEC" -q -e DB=db -- true
     [ "$status" -eq 1 ]
-    [[ "$stderr" == *"writable by others"* ]]
+    [[ "$stderr" == *"can't write to"* ]]
+    [ "$SECONDS" -lt 5 ]
 }
 
 @test "an empty VW_EXEC_CACHE_DIR caches nothing, anywhere" {
@@ -208,6 +247,16 @@ mode() { ls -ld "$1" | cut -c1-10; }
     [ "$(cat "$OUT")" = "$DB_VALUE" ]
 }
 
+@test "a cached session needs no master password" {
+    run "$VW_EXEC" -q -e DB=db -- true
+    [ "$status" -eq 0 ]
+    unset BW_PASSWORD BW_CLIENTID BW_CLIENTSECRET
+    run --separate-stderr "$VW_EXEC" -q -e DB=db -- sh -c 'printf %s "$DB" >"$OUT"'
+    [ "$status" -eq 0 ]
+    [ "$(cat "$OUT")" = "$DB_VALUE" ]
+    [ "$(calls unlock)" -eq 1 ]
+}
+
 @test "an unlocked BW_SESSION is used without the credentials" {
     : >"$STUB_DIR/logged_in"
     printf '%s' "$BW_SERVER" >"$STUB_DIR/server"
@@ -233,13 +282,55 @@ mode() { ls -ld "$1" | cut -c1-10; }
 }
 
 @test "a lock left by a run that died is taken over" {
-    mkdir -m 700 "$VW_EXEC_CACHE_DIR" && mkdir "$VW_EXEC_CACHE_DIR/lock"
+    mkdir -m 700 "$VW_EXEC_CACHE_DIR"
     sh -c 'exit 0' & dead=$!
     wait "$dead"
-    echo "$dead" >"$VW_EXEC_CACHE_DIR/lock/pid"
+    ln -s "$dead@$(uname -n)" "$VW_EXEC_CACHE_DIR/lock"
+    SECONDS=0
     run "$VW_EXEC" -q -e DB=db -- true
     [ "$status" -eq 0 ]
-    [ ! -e "$VW_EXEC_CACHE_DIR/lock" ]
+    [ "$SECONDS" -lt 5 ]
+    [ ! -L "$VW_EXEC_CACHE_DIR/lock" ]
+}
+
+@test "a lock held on another host is taken over after VW_EXEC_LOCK_WAIT" {
+    mkdir -m 700 "$VW_EXEC_CACHE_DIR"
+    ln -s "1@some-other-container" "$VW_EXEC_CACHE_DIR/lock"
+    VW_EXEC_LOCK_WAIT=1 run "$VW_EXEC" -q -e DB=db -- true
+    [ "$status" -eq 0 ]
+    [ ! -L "$VW_EXEC_CACHE_DIR/lock" ]
+}
+
+@test "a directory where the lock should be is refused, not written into" {
+    mkdir -m 700 "$VW_EXEC_CACHE_DIR"
+    mkdir "$VW_EXEC_CACHE_DIR/lock"
+    run --separate-stderr "$VW_EXEC" -q -e DB=db -- true
+    [ "$status" -eq 1 ]
+    [[ "$stderr" == *"is not a vw-exec lock"* ]]
+    [ -z "$(ls -A "$VW_EXEC_CACHE_DIR/lock")" ]
+}
+
+@test "a run that waited for the lock uses the key the holder cached" {
+    mkdir -m 700 "$VW_EXEC_CACHE_DIR"
+    : >"$STUB_DIR/logged_in"
+    printf '%s' "$BW_SERVER" >"$STUB_DIR/server"
+    sleep 30 & holder=$!
+    ln -s "$holder@$(uname -n)" "$VW_EXEC_CACHE_DIR/lock"
+    # The "holder" finishes its unlock two seconds in.
+    (sleep 2; printf fresh >"$STUB_DIR/session_key"; printf fresh >"$VW_EXEC_CACHE_DIR/session"
+        rm -f "$VW_EXEC_CACHE_DIR/lock"; kill "$holder") 3>&- &
+    run "$VW_EXEC" -q -e DB=db -- true
+    [ "$status" -eq 0 ]
+    [ "$(calls unlock)" -eq 0 ]
+}
+
+@test "concurrent cold starts unlock once" {
+    for i in 1 2 3 4; do
+        "$VW_EXEC" -q -e DB=db -- sh -c 'printf %s "$DB" >"$OUT.'"$i"'"' 3>&- &
+    done
+    wait
+    for i in 1 2 3 4; do [ "$(cat "$OUT.$i")" = "$DB_VALUE" ]; done
+    [ "$(calls unlock)" -eq 1 ]
 }
 
 @test "a session invalidated mid-run says so" {
@@ -320,7 +411,7 @@ mode() { ls -ld "$1" | cut -c1-10; }
     BW_PASSWORD=wrong run --separate-stderr "$VW_EXEC" -e DB=db -- true
     [ "$status" -eq 1 ]
     [[ "$stderr" == *"unlock failed"* ]]
-    [ ! -e "$VW_EXEC_CACHE_DIR/lock" ]
+    [ ! -L "$VW_EXEC_CACHE_DIR/lock" ]
     refute_leak
 }
 
@@ -341,7 +432,7 @@ mode() { ls -ld "$1" | cut -c1-10; }
 @test "usage errors are caught before bw is called" {
     for args in "-e DB=db true" "-e DB=db --" "-- true" "-e DB -- true" "-e 1X=db -- true" \
         "-e X-Y=db -- true" "-e DB= -- true" "-e BW_SESSION=db -- true" "-e BW_PASSWORD=db -- true" \
-        "-e _vw_x=db -- true" "-e IFS=db -- true" "-e DB=db -e DB=twin -- true" \
+        "-e _vw_x=db -- true" "-e IFS=db -- true" "-e DB=db -e DB=twin -- true" "-e X=--help -- true" \
         "--bogus -- true" "-e"; do
         # shellcheck disable=SC2086 # word splitting is the point
         run "$VW_EXEC" $args

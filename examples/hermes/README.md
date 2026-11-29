@@ -40,7 +40,7 @@ session should show the command and its output, plus one line from vw-exec namin
 variable, and never the value:
 
 ```
-vw-exec: injected 1 variable(s): PGPASSWORD; command exited 0
+vw-exec: injected 1 variable(s): PGPASSWORD
 ```
 
 ## What this doesn't protect

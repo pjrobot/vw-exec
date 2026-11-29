@@ -25,6 +25,12 @@ versioned separately.
   Errors name the item instead.
 - **vw-exec's own variables all start with `_vw_`**, and `-e` refuses that prefix, so an
   injected name can't overwrite one. Nothing is exported until every item is read.
+- **vw-exec ends by `exec`-ing the command**, so signals, stdin and the exit status are the
+  command's own. Don't run the command as a background child of vw-exec: a non-interactive
+  shell starts background jobs with INT and QUIT ignored, and POSIX sh can't undo that, so
+  Ctrl-C would stop working. The summary line therefore comes before the command.
+- **Login and unlock happen under the lock** (a symlink to `pid@host` in the cache directory),
+  because concurrent logins and unlocks break each other.
 - **Every `bw` call goes through `bwc`**, which adds `--nointeraction`. The stub fails any call
   without it.
 - **Arguments are checked before `bw` is called.** The usage-errors test asserts that `bw`
