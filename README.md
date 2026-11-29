@@ -1,0 +1,152 @@
+# vw-exec
+
+Run a command with secrets from a Vaultwarden vault in its environment, without the secrets
+appearing on vw-exec's own output.
+
+```sh
+vw-exec -e PGPASSWORD="Postgres backup" -- pg_dump -h db.internal -U backup app > app.sql
+```
+
+vw-exec fetches the password of each named item with the Bitwarden CLI (`bw`), exports it to
+the command under the name you gave, runs the command, and passes through only the command's
+own output. It is one POSIX `sh` script, and needs nothing but `bw` and a shell.
+
+## Why
+
+**Bitwarden has this already; Vaultwarden doesn't.** Bitwarden's Secrets Manager comes with
+`bws run`, which does exactly this with machine-account tokens. Vaultwarden does not implement
+Secrets Manager, and its maintainers have said it is "not on the roadmap and probably never
+will be due to licensing issues" ([dani-garcia/vaultwarden#7457][vw-7457]; see also
+[#3368][vw-3368]). If you are on Bitwarden's own servers, use `bws run`.
+
+**The leak is the retrieval step, not the vault.** The usual way to use a vault secret from a
+script is `bw get password <item>`, which prints the value to stdout. When a person runs it,
+the value goes to a terminal. When an AI agent or a CI job runs it, the value becomes part of
+a transcript or a log, and is stored, indexed and sometimes summarised. vw-exec moves the
+value straight from `bw` into the child's environment, so it never passes through anything
+that records output.
+
+It was extracted from the `vw exec` subcommand of an agent's sandbox wrapper, written after a
+database password fetched with `bw get password` ended up in a saved session transcript.
+
+## Install
+
+```sh
+curl -fsSLo ~/.local/bin/vw-exec https://raw.githubusercontent.com/pjrobot/vw-exec/main/vw-exec
+chmod +x ~/.local/bin/vw-exec
+```
+
+Or clone the repo and put `vw-exec` on your `PATH`. Read the script first: it is short, and it
+handles your vault's master password.
+
+## Usage
+
+```
+vw-exec [-q] -e NAME=ITEM [-e NAME=ITEM ...] -- command [args...]
+
+  -e NAME=ITEM  Export ITEM's password to the command as NAME. ITEM is a
+                name or id, as `bw get password` takes it. Repeatable.
+  -q            Don't print the summary line on stderr.
+```
+
+The `--` is required. Unless you pass `-q`, vw-exec prints one line on stderr after the command
+ends, naming the variables it set and never their values:
+
+```
+vw-exec: injected 2 variable(s): DB_PASSWORD API_TOKEN; command exited 0
+```
+
+The command's exit status is vw-exec's exit status.
+
+### Unlocking
+
+vw-exec uses whichever of these it finds first:
+
+1. **`BW_SESSION`, if it unlocks the vault.** For interactive use, unlock once yourself:
+   `export BW_SESSION="$(bw unlock --raw)"`. Nothing else is needed.
+2. **A session key cached by an earlier vw-exec run**, in `$VW_EXEC_CACHE_DIR/session`.
+3. **A fresh, non-interactive login and unlock.** If `bw` isn't logged in, vw-exec runs
+   `bw login --apikey` with `BW_CLIENTID` and `BW_CLIENTSECRET`. It then runs
+   `bw unlock --passwordenv BW_PASSWORD`, so the master password is never a process argument.
+   It caches the resulting session key and runs `bw sync`.
+
+| Variable | Meaning |
+| --- | --- |
+| `BW_SERVER` | Server URL. If `bw` is logged in to a different server, vw-exec logs it out and logs in again here. |
+| `BW_CLIENTID`, `BW_CLIENTSECRET` | Personal API key (Settings → Security → Keys). Used only when `bw` is not logged in. |
+| `VW_EXEC_PASSWORD_ENV` | Name of the variable that holds the master password. Default `BW_PASSWORD`. |
+| `VW_EXEC_CACHE_DIR` | Where the session key is cached. Default `${XDG_CACHE_HOME:-$HOME/.cache}/vw-exec`. Set it to an empty string to cache nothing. |
+
+`bw` keeps its own state in `BITWARDENCLI_APPDATA_DIR`, if you set it. vw-exec leaves that to
+you.
+
+## Threat model
+
+vw-exec closes one specific path: a secret reaching something that records output because
+retrieving it printed it. It does not make a secret safe from the command you hand it to,
+or from anything else running as your user.
+
+**What it guarantees**
+
+- No value is written to vw-exec's stdout or stderr. Error messages name the item, never the
+  value, and `bw`'s own stderr is discarded rather than relayed.
+- No value is a process argument (so none shows in `ps`), and none is written to a file.
+- The command does not inherit `BW_SESSION`, `BW_CLIENTID`, `BW_CLIENTSECRET` or the master
+  password variable. vw-exec unsets them before it runs the command, and refuses `-e` names that
+  would overwrite them.
+- Argument errors are caught before `bw` is called.
+
+**What it does not do**
+
+- **The command's output is not sanitised.** If the command prints its environment, echoes the
+  password, or logs its connection string, the value is on your output. Point vw-exec only at
+  commands whose output you would share anyway.
+- **The command can read the value**, and so can anything it starts. That is the point. This
+  is the same trust as `docker run -e`.
+- **Anything running as your user can read the environment** of the command while it runs, on
+  Linux through `/proc/<pid>/environ`. This is true of every tool that passes secrets through
+  the environment.
+- **The cached session key unlocks the vault.** It is stored with mode 0600 in a 0700
+  directory. With `bw`'s local data, it gives read access to the whole vault until the next
+  lock or logout. vw-exec only writes it when it did the unlock itself, from a master password
+  that was already in its environment. Set `VW_EXEC_CACHE_DIR=` if that trade is wrong for
+  you.
+- **Whatever runs vw-exec unattended holds a master password.** `bw unlock` always needs
+  one, and Vaultwarden has no service tokens. The only control that means much is which
+  account's password it is. Give the agent or job its own Vaultwarden user, and share with it
+  a read-only collection holding only the items it needs.
+
+**Values that will not round-trip.** Shell command substitution strips trailing newlines, so a
+password ending in a newline loses it. Item names may not contain a newline. A name that
+matches more than one item fails rather than picking one: use the item's id.
+
+## Compatibility
+
+Tested here:
+
+- The bats suite in `test/` runs vw-exec against `test/stub/bw`, a stand-in that models the
+  `bw` behaviour vw-exec relies on: the shape of `bw status` output, `login --apikey`,
+  `unlock --passwordenv --raw`, `get password`, and refusing `config server` while logged in.
+- The code it was extracted from was checked live with Bitwarden CLI 2026.10.1 against
+  Vaultwarden 1.37. That check covered injection, the value staying off the output, a missing
+  item, and exit status passing through.
+
+It should work with Bitwarden's own servers too, since it only uses the password-manager CLI.
+If you run it against another `bw` or server version, an issue saying whether it worked is
+welcome.
+
+## Development
+
+```sh
+make lint   # shellcheck
+make test   # bats
+```
+
+Both run in CI on every push and pull request.
+
+## Licence
+
+MIT. See [LICENSE](LICENSE).
+
+[vw-3368]: https://github.com/dani-garcia/vaultwarden/discussions/3368
+[vw-7457]: https://github.com/dani-garcia/vaultwarden/discussions/7457

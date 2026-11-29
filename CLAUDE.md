@@ -1,0 +1,40 @@
+# vw-exec
+
+One POSIX `sh` script, `vw-exec`, that injects Vaultwarden secrets into a child command's
+environment. This file is for anyone (person or agent) changing it.
+
+## Commands
+
+```sh
+make lint    # shellcheck
+make test    # bats test/
+make check   # both
+```
+
+Locally you need shellcheck and bats on `PATH`. CI installs pinned versions of both, plus
+TruffleHog, with `scripts/install-ci-tools.sh`. The Forgejo workflow (`.forgejo/`) and the GitHub
+mirror's (`.github/`) both run it and must stay equivalent.
+
+## Invariants
+
+- **No value ever reaches vw-exec's own stdout or stderr, argv, or a file.** That is the whole
+  point of the tool. Every new path through the script needs a test that calls `refute_leak`.
+- **bw's stderr is discarded, never relayed.** Its messages could carry part of a value.
+  Errors name the item instead.
+- **Arguments are checked before `bw` is called.** The usage-errors test asserts that `bw`
+  was never invoked.
+- **POSIX sh, with `bw` and a shell as the only dependencies.** No bash, jq or python.
+  `bw status` is parsed with sed.
+- **The README's threat model and compatibility sections are part of the product.** Change
+  them when the behaviour changes, and don't claim a `bw` or Vaultwarden version that hasn't
+  actually been run.
+
+## Gotchas
+
+- `test/stub/bw` models only what vw-exec relies on. A new `bw` call needs the stub taught
+  about it first, or the test fails with "unsupported command".
+- In bats, a bare `! cmd` never fails a test; use `run ! cmd`. shellcheck (SC2314) catches it.
+- Item names are carried between the two loops as newline-separated lines under `set -f`.
+  That is why names may not contain a newline, and why a name like `*` isn't globbed.
+- **The repo is public**, and the GitHub copy is a mirror of a self-hosted Forgejo. Nothing in it
+  may refer to private infrastructure: not in files, and not in commit messages either.

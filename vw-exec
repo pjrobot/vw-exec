@@ -1,0 +1,137 @@
+#!/bin/sh
+# vw-exec -- run a command with secrets from a Vaultwarden (or Bitwarden)
+# vault in its environment, without them appearing on vw-exec's own output.
+#
+# Usage: vw-exec [-q] -e NAME=ITEM [-e NAME=ITEM ...] -- command [args...]
+#
+#   -e NAME=ITEM  Export ITEM's password to the command as NAME. ITEM is a
+#                 name or id, as `bw get password` takes it. Repeatable.
+#   -q            Don't print the summary line on stderr.
+#   -h, --help    Show this help.
+#
+# Environment (all optional):
+#   BW_SESSION             Used as-is when it unlocks the vault.
+#   BW_SERVER              Server URL. bw is pointed at it, logging out
+#                          first if it was logged in to a different server.
+#   BW_CLIENTID            API key for `bw login --apikey`, used only when
+#   BW_CLIENTSECRET        bw is not logged in.
+#   VW_EXEC_PASSWORD_ENV   Name of the variable holding the master password
+#                          for `bw unlock --passwordenv` (default BW_PASSWORD).
+#   VW_EXEC_CACHE_DIR      Where a session key from vw-exec's own unlock is
+#                          kept between runs (default
+#                          ${XDG_CACHE_HOME:-$HOME/.cache}/vw-exec). Set it
+#                          to an empty string to cache nothing.
+#
+# The command gets the current environment, plus the injected names, minus
+# BW_SESSION, BW_CLIENTID, BW_CLIENTSECRET and the master password variable.
+# Its own stdout and stderr pass through unchanged: vw-exec does not, and
+# cannot, stop the command printing what it was given. See README.md.
+
+set -eu
+
+die() { echo "vw-exec: $*" >&2; exit 1; }
+usage() { sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; }
+is_name() { case "$1" in "" | [0-9]* | *[!A-Za-z0-9_]*) return 1 ;; esac; }
+
+pwvar="${VW_EXEC_PASSWORD_ENV:-BW_PASSWORD}"
+is_name "$pwvar" || die "VW_EXEC_PASSWORD_ENV is not a valid variable name: '$pwvar'"
+
+# --- Arguments, all checked before bw is touched ----------------------------
+nl='
+'
+pairs="" count=0 names="" quiet=0 sep=0
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -h | --help) usage; exit 0 ;;
+        -q) quiet=1; shift ;;
+        -e)
+            [ $# -ge 2 ] || die "-e needs NAME=ITEM"
+            case "$2" in *=*) ;; *) die "-e takes NAME=ITEM, got '$2'" ;; esac
+            name="${2%%=*}" item="${2#*=}"
+            is_name "$name" || die "'$name' is not a valid environment variable name"
+            case "$name" in
+                BW_SESSION | BW_CLIENTID | BW_CLIENTSECRET | "$pwvar")
+                    die "refusing to set $name, which vw-exec itself uses" ;;
+            esac
+            [ -n "$item" ] || die "-e $name= names no item"
+            case "$item" in *"$nl"*) die "item names may not contain a newline" ;; esac
+            pairs="$pairs$2$nl" count=$((count + 1)) names="$names $name"
+            shift 2 ;;
+        --) sep=1; shift; break ;;
+        *) die "unknown argument '$1' (try --help)" ;;
+    esac
+done
+[ "$sep" = 1 ] || die "a '--' is required before the command"
+[ $# -gt 0 ] || die "no command given after '--'"
+[ "$count" -gt 0 ] || die "nothing to inject: give at least one -e NAME=ITEM"
+
+# --- Log in and unlock, idempotently -----------------------------------------
+cache="${VW_EXEC_CACHE_DIR-${XDG_CACHE_HOME:-$HOME/.cache}/vw-exec}"
+session_file="${cache:+$cache/session}"
+if [ -z "${BW_SESSION:-}" ] && [ -n "$session_file" ] && [ -r "$session_file" ]; then
+    BW_SESSION="$(cat "$session_file")"
+    export BW_SESSION
+fi
+
+# `bw status` is one line of JSON on stdout. sed rather than jq, so that bw
+# and a POSIX shell are the only dependencies.
+st="$(bw status 2>/dev/null)" || st=""
+status="$(printf '%s' "$st" | sed -n 's/.*"status":"\([a-z]*\)".*/\1/p')"
+server="$(printf '%s' "$st" | sed -n 's/.*"serverUrl":"\([^"]*\)".*/\1/p')"
+[ -n "$status" ] || die "could not read 'bw status' (is bw installed?)"
+
+if [ -n "${BW_SERVER:-}" ] && [ "$status" != unauthenticated ] && [ "$server" != "$BW_SERVER" ]; then
+    bw logout >/dev/null 2>&1 || true
+    status=unauthenticated
+fi
+
+if [ "$status" = unauthenticated ]; then
+    [ -n "${BW_CLIENTID:-}" ] && [ -n "${BW_CLIENTSECRET:-}" ] ||
+        die "bw is not logged in: run 'bw login', or set BW_CLIENTID and BW_CLIENTSECRET"
+    if [ -n "${BW_SERVER:-}" ]; then
+        bw config server "$BW_SERVER" >/dev/null 2>&1 || die "could not point bw at $BW_SERVER"
+    fi
+    bw login --apikey --quiet >/dev/null 2>&1 || die "API key login failed"
+    status=locked
+fi
+
+if [ "$status" != unlocked ]; then
+    eval "pw=\${$pwvar:-}"
+    [ -n "$pw" ] || die "the vault is locked: set $pwvar, or export BW_SESSION=\"\$(bw unlock --raw)\""
+    unset pw
+    BW_SESSION="$(bw unlock --passwordenv "$pwvar" --raw 2>/dev/null)" && [ -n "$BW_SESSION" ] ||
+        die "unlock failed (wrong master password in $pwvar?)"
+    export BW_SESSION
+    if [ -n "$session_file" ]; then
+        (umask 077 && mkdir -p "$cache" && printf '%s' "$BW_SESSION" >"$session_file") ||
+            die "could not write $session_file"
+    fi
+    bw sync --quiet >/dev/null 2>&1 || true
+fi
+
+# --- Fetch and export ---------------------------------------------------------
+# A value goes from command substitution into this shell's environment and
+# nowhere else: never echoed, never an argument, never written to a file.
+# bw's stderr is dropped, so its messages cannot carry any part of a value.
+set -f
+ifs="$IFS" IFS="$nl"
+for pair in $pairs; do
+    IFS="$ifs"
+    name="${pair%%=*}" item="${pair#*=}"
+    value="$(bw get password "$item" 2>/dev/null)" ||
+        die "could not read item '$item' (not found, or the name matches several items: use its id)"
+    [ -n "$value" ] || die "item '$item' has an empty password"
+    eval "export $name=\"\$value\""
+done
+unset value
+IFS="$ifs"
+set +f
+
+# --- Run ---------------------------------------------------------------------
+unset BW_SESSION BW_CLIENTID BW_CLIENTSECRET "$pwvar"
+[ "$quiet" = 1 ] && exec "$@"
+set +e
+"$@"
+rc=$?
+echo "vw-exec: injected $count variable(s):$names; command exited $rc" >&2
+exit "$rc"
