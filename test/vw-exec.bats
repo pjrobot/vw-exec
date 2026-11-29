@@ -446,3 +446,31 @@ signal_reaches_command() { # signal, extra vw-exec args...
     [ "$status" -eq 0 ]
     [[ "$output" == *"Usage: vw-exec"* ]]
 }
+
+@test "--version prints the version the changelog has a section for" {
+    run "$VW_EXEC" --version
+    [ "$status" -eq 0 ]
+    [[ "$output" =~ ^vw-exec\ [0-9]+\.[0-9]+\.[0-9]+$ ]]
+    grep -q "^## ${output#vw-exec } " "$BATS_TEST_DIRNAME/../CHANGELOG.md"
+}
+
+# --- scripts/live-check.sh -------------------------------------------------------
+
+@test "live-check passes against a working vw-exec" {
+    printf '%s' "$DB_VALUE" >"$STUB_DIR/items/live check"
+    VW_EXEC_CHECK_ITEM="live check" VW_EXEC_CHECK_VALUE="$DB_VALUE" \
+        run "$BATS_TEST_DIRNAME/../scripts/live-check.sh"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"result: pass"* ]]
+    refute_leak
+}
+
+@test "live-check never prints the value, even from a vw-exec that leaks it" {
+    printf '#!/bin/sh\necho "leaked: $VW_EXEC_CHECK_VALUE" >&2\nexit 1\n' >"$BATS_TEST_TMPDIR/leaky"
+    chmod +x "$BATS_TEST_TMPDIR/leaky"
+    VW_EXEC="$BATS_TEST_TMPDIR/leaky" VW_EXEC_CHECK_ITEM=x VW_EXEC_CHECK_VALUE="$DB_VALUE" \
+        run "$BATS_TEST_DIRNAME/../scripts/live-check.sh"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"result: FAIL"* ]]
+    refute_leak
+}

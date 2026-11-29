@@ -9,6 +9,7 @@ environment. This file is for anyone (person or agent) changing it.
 make lint    # shellcheck
 make test    # bats test/
 make check   # both
+make install # to $(PREFIX)/bin, default /usr/local
 ```
 
 Locally you need shellcheck and bats on `PATH`. CI installs pinned versions of both, plus
@@ -16,6 +17,15 @@ TruffleHog, with `scripts/install-ci-tools.sh`. The Forgejo workflow (`.forgejo/
 mirror's (`.github/`) both run it, and their steps must stay the same. Only the checkout action
 differs: each forge has its own (`data.forgejo.org/actions/checkout`, `actions/checkout`),
 versioned separately.
+
+## Releasing
+
+1. Set `_vw_version` in `vw-exec`, and turn `(unreleased)` in `CHANGELOG.md` into the date.
+2. Merge, then tag the merge commit `v<version>` on Forgejo and push the tag.
+3. The push mirror carries the tag to GitHub, where `.github/workflows/release.yml` checks that
+   the tag matches `vw-exec --version`, runs `make check`, and publishes the script with its
+   `vw-exec.sha256`. That is what the README's install steps and the Hermes Dockerfile download.
+4. Add a new `## <next> (unreleased)` section to the changelog.
 
 ## Invariants
 

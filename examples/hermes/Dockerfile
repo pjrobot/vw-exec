@@ -1,6 +1,7 @@
 # The lines to add to the image Hermes runs terminal commands in (the
 # `terminal.docker_image` in config.yaml). Not a complete Dockerfile: put them
-# in your own, after the base image and curl/unzip are available.
+# in your own, after the base image and curl/unzip are available. Both tools are
+# pinned by version and checksum, so a rebuild can't silently change either.
 
 # Bitwarden CLI. The release zip holds one self-contained binary. Pin the
 # version and the zip's sha256 from https://github.com/bitwarden/clients/releases
@@ -17,9 +18,16 @@ RUN set -eux; \
     chmod 0755 /usr/local/bin/bw; \
     rm -f /tmp/bw.zip
 
-# vw-exec, vendored next to the Dockerfile. Pin it to a commit you have read.
-COPY vw-exec /usr/local/bin/vw-exec
-RUN chmod 0755 /usr/local/bin/vw-exec
+# vw-exec, from a release. Pin the version and the sha256 published beside it
+# (vw-exec.sha256 on https://github.com/pjrobot/vw-exec/releases), after reading
+# that version's script.
+ARG VW_EXEC_VERSION=0.1.0
+ARG VW_EXEC_SHA256=<sha256 from vw-exec.sha256 in the v${VW_EXEC_VERSION} release>
+RUN set -eux; \
+    curl -fsSLo /usr/local/bin/vw-exec \
+      "https://github.com/pjrobot/vw-exec/releases/download/v${VW_EXEC_VERSION}/vw-exec"; \
+    echo "${VW_EXEC_SHA256}  /usr/local/bin/vw-exec" | sha256sum -c -; \
+    chmod 0755 /usr/local/bin/vw-exec
 
 # Fail the build, not the agent's first tool call, if either is broken.
 RUN BITWARDENCLI_APPDATA_DIR=/tmp/bw-smoke bw --version && rm -rf /tmp/bw-smoke && \

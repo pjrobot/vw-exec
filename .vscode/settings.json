@@ -5,6 +5,7 @@
         "behaviour",
         "Bitwarden",
         "BITWARDENCLI",
+        "busybox",
         "CLIENTID",
         "CLIENTSECRET",
         "dani",
@@ -15,17 +16,23 @@
         "koalaman",
         "licence",
         "mktemp",
+        "nointeraction",
+        "noreply",
         "NousResearch",
         "organisation",
         "passwordenv",
         "PGPASSWORD",
+        "pjrobot",
         "printenv",
         "sanitised",
+        "shasum",
         "shellcheck",
         "summarised",
         "TMPDIR",
         "trufflehog",
         "trufflesecurity",
-        "Vaultwarden"
+        "Vaultwarden",
+        "xxxxxxxx",
+        "xxxxxxxxxxxx"
     ]
 }

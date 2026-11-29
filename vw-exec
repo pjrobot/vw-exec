@@ -8,6 +8,7 @@
 #                 name or id, as `bw get password` takes it. Repeatable.
 #   -q            Don't print the summary line on stderr.
 #   -h, --help    Show this help.
+#   -V, --version Print the version.
 #
 # Environment (all optional):
 #   BW_SESSION             Used if it unlocks the vault.
@@ -35,8 +36,10 @@
 
 set -eu
 
+_vw_version=0.1.0
+
 die() { echo "vw-exec: $*" >&2; exit 1; }
-usage() { sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; }
 is_name() { case "$1" in "" | [0-9]* | *[!A-Za-z0-9_]*) return 1 ;; esac; }
 # Never let bw prompt: its prompts would go to a discarded stderr and look
 # like a hang.
@@ -70,6 +73,7 @@ _vw_pairs="" _vw_count=0 _vw_names="" _vw_quiet=0 _vw_sep=0
 while [ $# -gt 0 ]; do
     case "$1" in
         -h | --help) usage; exit 0 ;;
+        -V | --version) echo "vw-exec $_vw_version"; exit 0 ;;
         -q) _vw_quiet=1; shift ;;
         -e)
             [ $# -ge 2 ] || die "-e needs NAME=ITEM"
