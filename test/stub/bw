@@ -6,7 +6,7 @@
 #
 #   calls          every invocation's arguments, one line each
 #   server         the configured server URL
-#   logged_in      present once `login --apikey` has succeeded
+#   logged_in      present once `login --apikey` has succeeded; a second login fails
 #   session_key    the key the last unlock returned; BW_SESSION must match
 #   items/<name>   an item, holding its password ("" for an empty one)
 #   items/<name>.dup     makes <name> match more than one item
@@ -42,6 +42,7 @@ case "$1" in
         case "$url" in *://*) ;; *) url="https://$url" ;; esac
         printf '%s' "$url" >"$STUB_DIR/server" ;;
     login)
+        [ ! -e "$STUB_DIR/logged_in" ] || { echo "You are already logged in." >&2; exit 1; }
         [ "${BW_CLIENTID:-}" = stub-id ] && [ "${BW_CLIENTSECRET:-}" = stub-secret ] ||
             { echo "client_id or client_secret is incorrect" >&2; exit 1; }
         : >"$STUB_DIR/logged_in" ;;

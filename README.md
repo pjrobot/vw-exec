@@ -210,7 +210,10 @@ first one cached.
 The lock is a symlink naming its owner as `pid@host`. A lock left by a dead process on the same
 host is taken over at once. Any other lock held for longer than `VW_EXEC_LOCK_WAIT` seconds is
 taken over too. That covers a lock from another host, such as another container sharing the
-cache, whose owner can't be checked. A login and unlock normally take a few seconds.
+cache, whose owner can't be checked. A login and unlock normally take a few seconds, and the
+wait is timed per owner, so a queue of runs each holding the lock briefly doesn't count as one
+stale lock. If two runs judge the same lock stale at the same moment, both can take it over.
+One of them then gets "the session stopped working" and has to be run again.
 
 vw-exec can't coordinate with anything else. Its unlock ends a `BW_SESSION` you hold in another
 terminal on the same data directory, and the reverse. If that happens mid-run, vw-exec says so
@@ -226,7 +229,7 @@ rather than reporting a missing item. If you also use `bw` by hand, give vw-exec
 | `BW_CLIENTID`, `BW_CLIENTSECRET` | API key for `bw login --apikey`. Used only when `bw` isn't logged in. |
 | `BW_PASSWORD` | Master password, for `bw unlock --passwordenv`. |
 | `VW_EXEC_PASSWORD_ENV` | The name of the variable holding the master password, if not `BW_PASSWORD`. |
-| `VW_EXEC_CACHE_DIR` | Where the session key is cached. Default `$XDG_CACHE_HOME/vw-exec`, or `$HOME/.cache/vw-exec`. An empty string caches nothing, and so does having neither `XDG_CACHE_HOME` nor `HOME`. |
+| `VW_EXEC_CACHE_DIR` | Where the session key is cached. Default `$XDG_CACHE_HOME/vw-exec`, or `$HOME/.cache/vw-exec`. An empty string caches nothing, and so does having neither `XDG_CACHE_HOME` nor `HOME`. The lock lives here too, so with no cache, concurrent runs aren't coordinated and can invalidate each other's sessions. |
 | `VW_EXEC_SYNC` | `0` skips the `bw sync` before each run. |
 | `VW_EXEC_LOCK_WAIT` | Seconds to wait for another run's login and unlock before taking its lock over. Default 30. |
 | `BITWARDENCLI_APPDATA_DIR` | bw's own state directory. vw-exec leaves it to you. |

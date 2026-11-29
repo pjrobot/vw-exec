@@ -150,17 +150,32 @@ acquire_lock() {
     if [ -e "$_vw_lock" ] && [ ! -L "$_vw_lock" ]; then
         die "$_vw_lock exists and is not a vw-exec lock; remove it"
     fi
+    # The wait is timed per owner, from when this run first saw it: a queue
+    # of runs each holding the lock briefly is not one stale lock.
+    _vw_seen="" _vw_gone=0
     until ln -s "$_vw_me" "$_vw_lock" 2>/dev/null; do
-        [ -L "$_vw_lock" ] || die "could not create the lock $_vw_lock"
-        _vw_owner="$(lock_owner)" _vw_stale=0
+        _vw_owner="$(lock_owner)"
+        if [ -z "$_vw_owner" ]; then
+            # Released between the ln and here: try again. Repeatedly finding
+            # no lock means ln itself is failing.
+            _vw_gone=$((_vw_gone + 1))
+            [ "$_vw_gone" -le 5 ] || die "could not create the lock $_vw_lock"
+            continue
+        fi
+        _vw_gone=0
+        if [ "$_vw_owner" != "$_vw_seen" ]; then
+            _vw_seen="$_vw_owner" _vw_waited=0
+        fi
+        _vw_stale=0
         case "$_vw_owner" in
             *@"$(uname -n)") kill -0 "${_vw_owner%%@*}" 2>/dev/null || _vw_stale=1 ;;
         esac
         [ "$_vw_waited" -lt "$_vw_wait" ] || _vw_stale=1
         if [ "$_vw_stale" = 1 ]; then
-            # Only if it is still the lock that was judged stale.
+            # Only if it is still the lock that was judged stale. Two runs can
+            # still both judge it so and both take over; the cost is one
+            # invalidated session, which the read below reports.
             [ "$(lock_owner)" != "$_vw_owner" ] || rm -f "$_vw_lock"
-            _vw_waited=0
             continue
         fi
         sleep 1

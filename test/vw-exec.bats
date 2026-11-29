@@ -154,6 +154,7 @@ signal_reaches_command() { # signal, extra vw-exec args...
 }
 
 @test "signals reach the command, Ctrl-C included" {
+    env --default-signal=INT true 2>/dev/null || skip "needs env --default-signal (GNU coreutils 8.31+)"
     for sig in INT TERM HUP QUIT; do
         signal_reaches_command "$sig"
         signal_reaches_command "$sig" -q
@@ -330,7 +331,29 @@ signal_reaches_command() { # signal, extra vw-exec args...
     done
     wait
     for i in 1 2 3 4; do [ "$(cat "$OUT.$i")" = "$DB_VALUE" ]; done
+    [ "$(calls login)" -eq 1 ]
     [ "$(calls unlock)" -eq 1 ]
+}
+
+@test "the lock wait is timed per owner, not across a queue of owners" {
+    mkdir -m 700 "$VW_EXEC_CACHE_DIR"
+    : >"$STUB_DIR/logged_in"
+    printf '%s' "$BW_SERVER" >"$STUB_DIR/server"
+    # Three live owners in turn, two seconds each: six seconds in all, past a
+    # two-second wait, but no single owner holds it that long.
+    # Each hand-over is an atomic rename, so the lock is never free for vw-exec to take.
+    (for _ in 1 2 3; do
+        sleep 30 & h=$!
+        ln -s "$h@$(uname -n)" "$VW_EXEC_CACHE_DIR/next"
+        mv -f "$VW_EXEC_CACHE_DIR/next" "$VW_EXEC_CACHE_DIR/lock"
+        sleep 1.5; kill "$h"
+    done
+    printf fresh >"$STUB_DIR/session_key"; printf fresh >"$VW_EXEC_CACHE_DIR/session"
+    rm -f "$VW_EXEC_CACHE_DIR/lock") 3>&- &
+    sleep 0.2
+    VW_EXEC_LOCK_WAIT=2 run "$VW_EXEC" -q -e DB=db -- true
+    [ "$status" -eq 0 ]
+    [ "$(calls unlock)" -eq 0 ]
 }
 
 @test "a session invalidated mid-run says so" {
