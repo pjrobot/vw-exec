@@ -78,7 +78,8 @@ where the one-liner stops being enough:
   attachments.
 - **It's a wrapper around `bw`,** so every run pays for starting `bw` (a Node program) a few
   times, plus a sync. That's fine for a backup or a deploy, but not for a tight loop.
-- **This version hasn't run against a live server yet.** See [Compatibility](#compatibility).
+- **It has run live against one setup so far,** Vaultwarden with Bitwarden CLI 2026.11.0. See
+  [Compatibility](#compatibility).
 
 ## Quick start
 
@@ -313,10 +314,18 @@ What has been checked:
   logging in, against Bitwarden CLI 2026.2.0: the flags exist as used, `bw status` has the same
   JSON shape, and bw normalises the server URL the same way.
 - **Shells:** the script runs under dash, busybox `sh`, `bash --posix` and zsh's `sh` emulation.
-- **Live use:** the code vw-exec was extracted from was checked live with Bitwarden CLI
-  2026.10.1 against Vaultwarden 1.37. That check covered injection, the value staying off the
-  output, a missing item, and exit status passing through. This version hasn't been run against
-  a live server yet.
+- **Live, 0.1.0:** run unattended by an AI agent (Hermes) in its Docker sandbox, with Bitwarden
+  CLI 2026.11.0 against Vaultwarden 1.37.5 (the version the deployment pins; the server doesn't
+  report it). It logged in with an API key, unlocked from `BW_PASSWORD`, and cached and reused
+  the session. These all behaved as expected:
+  - injection through `vw-exec` and through a wrapper that `exec`s it;
+  - no value on the output;
+  - a missing item failing by name, before the command ran, with exit status 1;
+  - `BW_PASSWORD`, `BW_CLIENTID`, `BW_CLIENTSECRET` and `BW_SESSION` absent from the
+    command's environment;
+  - two runs at once, with a cached session.
+
+  Two logins racing for the lock were tested only against the stub.
 
 It should also work with Bitwarden's own servers, since it only uses the password-manager CLI.
 
