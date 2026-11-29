@@ -160,7 +160,8 @@ bw would read as an option. Use the item's id for either.
 ## Running unattended
 
 Nobody is there to type a master password, so vw-exec logs in and unlocks by itself, from
-environment variables.
+environment variables. That means a master password sits in the job's environment. **Make it
+the password of an account created for the job, never your own.**
 
 1. **Make a Vaultwarden user for the job**, with its own master password. Don't use your own
    account: whatever runs unattended holds a master password, and the account is the only real
@@ -234,6 +235,12 @@ The command gets your environment, plus the names you injected, minus `BW_SESSIO
 `BW_CLIENTID`, `BW_CLIENTSECRET` and the master password variable.
 
 ## Using it with an AI agent
+
+**Give the agent its own Vaultwarden account, with its own master password. Never give it
+yours.** To run unattended, the agent's environment holds a master password, and one stray
+`env` puts that password in the agent's transcript. If it's yours, everything in your vault is
+exposed. If it's the agent's own account, sharing only a small read-only collection, the
+damage stops at those items. [Running unattended](#running-unattended) has the steps.
 
 [`examples/hermes/`](examples/hermes/) is a complete setup for
 [Hermes Agent](https://github.com/NousResearch/hermes-agent):

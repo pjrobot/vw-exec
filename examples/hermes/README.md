@@ -15,6 +15,9 @@ Those put secrets into Hermes' own environment when it starts. That suits Hermes
 keys. It doesn't help when the agent needs a credential for one command: a database
 password for a backup, or a token for a deploy. vw-exec covers that case.
 
+**Give Hermes its own Vaultwarden account, never yours.** Its sandbox holds that account's
+master password, so the account's access is the most the agent can ever leak.
+
 ## Setup
 
 1. **Make a Vaultwarden user for the agent**, with its own master password. Don't use your own
