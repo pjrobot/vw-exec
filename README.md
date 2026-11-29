@@ -29,6 +29,11 @@ that records output.
 It was extracted from the `vw exec` subcommand of an agent's sandbox wrapper, written after a
 database password fetched with `bw get password` ended up in a saved session transcript.
 
+**Using it with an AI agent:** [`examples/hermes/`](examples/hermes/) is a complete setup for
+[Hermes Agent](https://github.com/NousResearch/hermes-agent). It covers the sandbox image,
+passing the credentials in by name, and a skill that teaches the agent to use vw-exec instead
+of `bw get`. The same shape works for any agent that runs shell commands in a container.
+
 ## Install
 
 ```sh

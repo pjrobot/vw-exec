@@ -2,7 +2,7 @@
 
 lint:
 	shellcheck -s sh vw-exec test/stub/bw scripts/install-ci-tools.sh
-	shellcheck -s bash test/vw-exec.bats
+	shellcheck -s bash test/*.bats
 
 test:
 	bats test/
