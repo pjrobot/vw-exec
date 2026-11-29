@@ -27,6 +27,59 @@ Secrets Manager, and its maintainers have said it is "not on the roadmap and pro
 will be due to licensing issues" ([dani-garcia/vaultwarden#7457][vw-7457]; see also
 [#3368][vw-3368]). If you use Bitwarden's own servers, use `bws run` instead.
 
+## Do you need this?
+
+**Maybe not.** If a person is running one command at a terminal, the shell already keeps the
+value off the output:
+
+```sh
+export BW_SESSION="$(bw unlock --raw)"
+PGPASSWORD="$(bw get password "Postgres backup")" pg_dump -h db.example.com -U backup app
+```
+
+Other tools are a better fit in these cases:
+
+- **Bitwarden's own servers:** use `bws run` from Secrets Manager. It has real machine
+  credentials, which vw-exec can't give you.
+- **Interactive use, where you want the vault to stay unlocked between commands:** look at
+  [rbw](https://github.com/doy/rbw), an unofficial Bitwarden client that works with
+  self-hosted servers and keeps the vault unlocked in a background agent, as ssh-agent does.
+- **Not tied to Vaultwarden:** a secret manager built for machines (`op run`, `infisical run`,
+  Doppler, `sops exec-env`) does this properly.
+
+**vw-exec is for Vaultwarden, unattended.** It suits CI jobs, cron jobs and AI agents, where
+every command runs in a fresh shell and nobody is there to type a master password. That is
+where the one-liner stops being enough:
+
+- **bw keeps state, and fresh shells don't.** It wants a login, an unlock, and the session key
+  passed to every command. vw-exec logs in with an API key, unlocks from an environment
+  variable, caches the key, and syncs before every read, so each command can be run on its own.
+- **Concurrent runs break each other.** Every unlock invalidates the earlier session keys, and
+  a second login fails while the first is in progress. vw-exec makes them take turns.
+- **An agent needs one rule it can follow.** "Always use vw-exec, never run `bw get`" is easy to
+  state and easy to check. "Build each command carefully so that nothing prints" is not.
+- **The edges are handled and tested.** These cases all have tests:
+  - no value on vw-exec's own output, in its error messages, or in its arguments;
+  - bw's own credentials stripped from the command's environment;
+  - stale items after a password change;
+  - Ctrl-C and exit status passing through;
+  - injected names that collide with the script's own;
+  - a server URL with a trailing slash.
+
+**What it can't do:**
+
+- **It reduces accidental leaks; it doesn't stop deliberate ones.** Running unattended means a
+  master password is in the job's environment. A command, or an agent, that prints the
+  environment leaks it. vw-exec can't prevent that. Only giving the job its own Vaultwarden
+  user, with a small read-only collection, limits the damage.
+- **It doesn't filter the command's output.** If the command prints the secret, the secret is
+  printed.
+- **It reads passwords only:** the item's password field, not other fields, notes or
+  attachments.
+- **It's a wrapper around `bw`,** so every run pays for starting `bw` (a Node program) a few
+  times, plus a sync. That's fine for a backup or a deploy, but not for a tight loop.
+- **This version hasn't run against a live server yet.** See [Compatibility](#compatibility).
+
 ## Quick start
 
 1. **Install the Bitwarden CLI** ([instructions][bw-cli]) and log in to your server once:
