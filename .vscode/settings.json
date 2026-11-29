@@ -1,0 +1,31 @@
+{
+    "cSpell.words": [
+        "apikey",
+        "APPDATA",
+        "behaviour",
+        "Bitwarden",
+        "BITWARDENCLI",
+        "CLIENTID",
+        "CLIENTSECRET",
+        "dani",
+        "datasource",
+        "garcia",
+        "globbed",
+        "Hermes",
+        "koalaman",
+        "licence",
+        "mktemp",
+        "NousResearch",
+        "organisation",
+        "passwordenv",
+        "PGPASSWORD",
+        "printenv",
+        "sanitised",
+        "shellcheck",
+        "summarised",
+        "TMPDIR",
+        "trufflehog",
+        "trufflesecurity",
+        "Vaultwarden"
+    ]
+}
