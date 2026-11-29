@@ -164,7 +164,7 @@ mode() { ls -ld "$1" | cut -c1-10; }
 }
 
 @test "a stale cached session is replaced, in a private file" {
-    mkdir -p "$VW_EXEC_CACHE_DIR"
+    mkdir -m 700 "$VW_EXEC_CACHE_DIR"
     printf stale >"$VW_EXEC_CACHE_DIR/session"
     chmod 644 "$VW_EXEC_CACHE_DIR/session"
     run "$VW_EXEC" -q -e DB=db -- true
@@ -174,7 +174,7 @@ mode() { ls -ld "$1" | cut -c1-10; }
 }
 
 @test "a cache directory others can write to is refused" {
-    mkdir -p "$VW_EXEC_CACHE_DIR"
+    mkdir -m 700 "$VW_EXEC_CACHE_DIR"
     chmod 777 "$VW_EXEC_CACHE_DIR"
     run --separate-stderr "$VW_EXEC" -q -e DB=db -- true
     [ "$status" -eq 1 ]
@@ -225,7 +225,7 @@ mode() { ls -ld "$1" | cut -c1-10; }
     : >"$STUB_DIR/logged_in"
     printf '%s' "$BW_SERVER" >"$STUB_DIR/server"
     printf cached >"$STUB_DIR/session_key"
-    mkdir -p "$VW_EXEC_CACHE_DIR"
+    mkdir -m 700 "$VW_EXEC_CACHE_DIR"
     printf cached >"$VW_EXEC_CACHE_DIR/session"
     BW_SESSION=stale run "$VW_EXEC" -q -e DB=db -- true
     [ "$status" -eq 0 ]
@@ -233,7 +233,7 @@ mode() { ls -ld "$1" | cut -c1-10; }
 }
 
 @test "a lock left by a run that died is taken over" {
-    mkdir -p "$VW_EXEC_CACHE_DIR/lock"
+    mkdir -m 700 "$VW_EXEC_CACHE_DIR" && mkdir "$VW_EXEC_CACHE_DIR/lock"
     sh -c 'exit 0' & dead=$!
     wait "$dead"
     echo "$dead" >"$VW_EXEC_CACHE_DIR/lock/pid"
