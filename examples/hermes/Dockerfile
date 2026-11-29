@@ -4,7 +4,9 @@
 
 # Bitwarden CLI. The release zip holds one self-contained binary. Pin the
 # version and the zip's sha256 from https://github.com/bitwarden/clients/releases
-# (tags cli-v*), so a rebuild can't silently pick up a different bw.
+# (tags cli-v*), so a rebuild can't silently pick up a different bw. The asset's
+# name changed in 2026.11.0, from bw-linux-<version>.zip to bw-bit-linux-<version>.zip;
+# an older pin needs the old name.
 ARG BW_VERSION=2026.11.0
 ARG BW_SHA256=<sha256 of bw-bit-linux-${BW_VERSION}.zip>
 RUN set -eux; \

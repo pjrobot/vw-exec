@@ -1,5 +1,6 @@
 #!/usr/bin/env bats
 # shellcheck disable=SC2016 # child commands are single-quoted so the CHILD expands them
+# shellcheck disable=SC2030,SC2031 # each @test runs in its own subshell, so changing the environment there is the point
 # Runs vw-exec against test/stub/bw, which models the parts of the real CLI
 # that vw-exec relies on. The values are distinctive strings, so a leak shows
 # up as a plain substring match.
@@ -19,24 +20,36 @@ setup() {
     : >"$STUB_DIR/items/twin"
     : >"$STUB_DIR/items/twin.dup"
 
+    # Nothing may touch the real home directory, even through a default.
+    export HOME="$BATS_TEST_TMPDIR/home"
+    mkdir -p "$HOME"
+    unset XDG_CACHE_HOME BW_SESSION VW_EXEC_PASSWORD_ENV VW_EXEC_SYNC
+
     export PATH="$BATS_TEST_DIRNAME/stub:$PATH"
     export BW_SERVER=https://vault.example.test
     export BW_CLIENTID=stub-id BW_CLIENTSECRET=stub-secret BW_PASSWORD=stub-master
     export VW_EXEC_CACHE_DIR="$BATS_TEST_TMPDIR/cache"
-    unset BW_SESSION VW_EXEC_PASSWORD_ENV
     OUT="$BATS_TEST_TMPDIR/child"
     export OUT
 }
 
 # Fails if a value appears anywhere vw-exec could have put it: its stdout,
-# its stderr, the arguments it gave bw, or its session cache.
+# its stderr, the arguments it gave bw, its session cache, or the home dir.
 refute_leak() {
     for v in "$DB_VALUE" "$NAS_VALUE"; do
-        case "$output$stderr" in *"$v"*) echo "leaked on output: $v"; return 1 ;; esac
-        ! grep -rqF -- "$v" "$STUB_DIR/calls" "$VW_EXEC_CACHE_DIR" 2>/dev/null ||
-            { echo "leaked to bw's argv or the cache: $v"; return 1; }
+        case "$output${stderr-}" in *"$v"*) echo "leaked on output: $v"; return 1 ;; esac
+        if grep -rqF -- "$v" "$STUB_DIR/calls" "$VW_EXEC_CACHE_DIR" "$HOME" 2>/dev/null; then
+            echo "leaked to bw's argv or a file: $v"
+            return 1
+        fi
     done
 }
+
+calls() { grep -c "^--nointeraction $1" "$STUB_DIR/calls" || true; }
+# shellcheck disable=SC2012 # the permission string is all we read, and ls is the portable way to get it
+mode() { ls -ld "$1" | cut -c1-10; }
+
+# --- Injection ---------------------------------------------------------------
 
 @test "injects the password into the child's environment" {
     run --separate-stderr "$VW_EXEC" -e DB=db -- sh -c 'printf %s "$DB" >"$OUT"'
@@ -55,9 +68,32 @@ refute_leak() {
 
 @test "an item name that looks like a glob is not expanded" {
     printf '%s' "$DB_VALUE" >"$STUB_DIR/items/*"
+    # Without set -f, the pair DB=* would glob to this file's name.
+    mkdir "$BATS_TEST_TMPDIR/cwd"
+    : >"$BATS_TEST_TMPDIR/cwd/DB=decoy"
+    cd "$BATS_TEST_TMPDIR/cwd"
     run --separate-stderr "$VW_EXEC" -e DB='*' -- sh -c 'printf %s "$DB" >"$OUT"'
     [ "$status" -eq 0 ]
     [ "$(cat "$OUT")" = "$DB_VALUE" ]
+    grep -qx -- '--nointeraction get password \*' "$STUB_DIR/calls"
+}
+
+@test "names vw-exec uses internally can't be injected over, and nothing leaks" {
+    # The short names were the script's own variables before they were prefixed.
+    for name in count names value rc quiet pairs item name status; do
+        run --separate-stderr "$VW_EXEC" -e "$name=db" -- sh -c "printf %s \"\$$name\" >\"\$OUT\""
+        [ "$status" -eq 0 ] || { echo "failed for $name: $stderr"; return 1; }
+        [ "$(cat "$OUT")" = "$DB_VALUE" ] || { echo "child missed $name"; return 1; }
+        [ "$stderr" = "vw-exec: injected 1 variable(s): $name; command exited 0" ] ||
+            { echo "summary for $name: $stderr"; return 1; }
+        refute_leak
+    done
+}
+
+@test "an injected PATH doesn't reach bw" {
+    run --separate-stderr "$VW_EXEC" -q -e PATH=db -e NAS="NAS admin" -- /bin/sh -c 'printf %s "$NAS" >"$OUT"'
+    [ "$status" -eq 0 ]
+    [ "$(cat "$OUT")" = "$NAS_VALUE" ]
 }
 
 @test "the summary line names variables, not values" {
@@ -73,10 +109,10 @@ refute_leak() {
     [ "$output$stderr" = "" ]
 }
 
-@test "the child's output and exit status pass through" {
-    run --separate-stderr "$VW_EXEC" -e DB=db -- sh -c 'echo out; echo err >&2; exit 3'
+@test "the child's output, stdin and exit status pass through" {
+    run --separate-stderr "$VW_EXEC" -e DB=db -- sh -c 'cat; echo err >&2; exit 3' <<<"from stdin"
     [ "$status" -eq 3 ]
-    [ "$output" = out ]
+    [ "$output" = "from stdin" ]
     [ "${stderr%%$'\n'*}" = err ]
     [[ "$stderr" == *"command exited 3" ]]
 }
@@ -93,30 +129,83 @@ refute_leak() {
     [ "$(cat "$OUT")" = "unset unset unset unset" ]
 }
 
+@test "a signal to vw-exec is passed on, so the child doesn't outlive it" {
+    "$VW_EXEC" -e DB=db -- sh -c 'echo $$ >"$OUT"; exec sleep 30' 3>&- &
+    pid=$!
+    for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$OUT" ] && break; sleep 0.5; done
+    child="$(cat "$OUT")"
+    kill -TERM "$pid"
+    wait "$pid" || true
+    sleep 0.5
+    run kill -0 "$child"
+    [ "$status" -ne 0 ]
+}
+
+# --- Login, unlock and the cache ----------------------------------------------
+
 @test "logs in, unlocks and caches the session once" {
     run "$VW_EXEC" -q -e DB=db -- true
     [ "$status" -eq 0 ]
     run "$VW_EXEC" -q -e DB=db -- true
     [ "$status" -eq 0 ]
-    [ "$(grep -c '^login' "$STUB_DIR/calls")" -eq 1 ]
-    [ "$(grep -c '^unlock' "$STUB_DIR/calls")" -eq 1 ]
-    [ "$(stat -c %a "$VW_EXEC_CACHE_DIR/session")" = 600 ]
-    [ "$(stat -c %a "$VW_EXEC_CACHE_DIR")" = 700 ]
+    [ "$(calls login)" -eq 1 ]
+    [ "$(calls unlock)" -eq 1 ]
+    [ "$(mode "$VW_EXEC_CACHE_DIR/session")" = "-rw-------" ]
+    [ "$(mode "$VW_EXEC_CACHE_DIR")" = "drwx------" ]
+    [ ! -e "$VW_EXEC_CACHE_DIR/lock" ]
 }
 
-@test "a stale cached session is replaced" {
+@test "syncs on every run, not only after an unlock" {
+    run "$VW_EXEC" -q -e DB=db -- true
+    run "$VW_EXEC" -q -e DB=db -- true
+    [ "$(calls sync)" -eq 2 ]
+    VW_EXEC_SYNC=0 run "$VW_EXEC" -q -e DB=db -- true
+    [ "$(calls sync)" -eq 2 ]
+}
+
+@test "a stale cached session is replaced, in a private file" {
     mkdir -p "$VW_EXEC_CACHE_DIR"
     printf stale >"$VW_EXEC_CACHE_DIR/session"
+    chmod 644 "$VW_EXEC_CACHE_DIR/session"
     run "$VW_EXEC" -q -e DB=db -- true
     [ "$status" -eq 0 ]
     [ "$(cat "$VW_EXEC_CACHE_DIR/session")" = "$(cat "$STUB_DIR/session_key")" ]
+    [ "$(mode "$VW_EXEC_CACHE_DIR/session")" = "-rw-------" ]
 }
 
-@test "an empty VW_EXEC_CACHE_DIR caches nothing" {
-    VW_EXEC_CACHE_DIR='' run "$VW_EXEC" -q -e DB=db -- true
+@test "a cache directory others can write to is refused" {
+    mkdir -p "$VW_EXEC_CACHE_DIR"
+    chmod 777 "$VW_EXEC_CACHE_DIR"
+    run --separate-stderr "$VW_EXEC" -q -e DB=db -- true
+    [ "$status" -eq 1 ]
+    [[ "$stderr" == *"writable by others"* ]]
+}
+
+@test "an empty VW_EXEC_CACHE_DIR caches nothing, anywhere" {
+    export VW_EXEC_CACHE_DIR=''
+    run "$VW_EXEC" -q -e DB=db -- true
     [ "$status" -eq 0 ]
     run "$VW_EXEC" -q -e DB=db -- true
-    [ "$(grep -c '^unlock' "$STUB_DIR/calls")" -eq 2 ]
+    [ "$status" -eq 0 ]
+    [ "$(calls unlock)" -eq 2 ]
+    [ -z "$(find "$HOME" -type f)" ]
+}
+
+@test "the default cache is under XDG_CACHE_HOME, then HOME" {
+    unset VW_EXEC_CACHE_DIR
+    run "$VW_EXEC" -q -e DB=db -- true
+    [ -f "$HOME/.cache/vw-exec/session" ]
+    export XDG_CACHE_HOME="$BATS_TEST_TMPDIR/xdg"
+    rm -f "$STUB_DIR/session_key"
+    run "$VW_EXEC" -q -e DB=db -- true
+    [ -f "$XDG_CACHE_HOME/vw-exec/session" ]
+}
+
+@test "no HOME and no cache settings means no cache, not a crash" {
+    unset VW_EXEC_CACHE_DIR HOME
+    run --separate-stderr "$VW_EXEC" -q -e DB=db -- sh -c 'printf %s "$DB" >"$OUT"'
+    [ "$status" -eq 0 ]
+    [ "$(cat "$OUT")" = "$DB_VALUE" ]
 }
 
 @test "an unlocked BW_SESSION is used without the credentials" {
@@ -127,8 +216,40 @@ refute_leak() {
     BW_SESSION=mine run "$VW_EXEC" -q -e DB=db -- sh -c 'printf %s "$DB" >"$OUT"'
     [ "$status" -eq 0 ]
     [ "$(cat "$OUT")" = "$DB_VALUE" ]
-    run ! grep -q '^unlock\|^login' "$STUB_DIR/calls"
+    [ "$(calls unlock)" -eq 0 ]
+    [ "$(calls login)" -eq 0 ]
     [ ! -e "$VW_EXEC_CACHE_DIR/session" ]
+}
+
+@test "a stale BW_SESSION falls back to the cached key before unlocking" {
+    : >"$STUB_DIR/logged_in"
+    printf '%s' "$BW_SERVER" >"$STUB_DIR/server"
+    printf cached >"$STUB_DIR/session_key"
+    mkdir -p "$VW_EXEC_CACHE_DIR"
+    printf cached >"$VW_EXEC_CACHE_DIR/session"
+    BW_SESSION=stale run "$VW_EXEC" -q -e DB=db -- true
+    [ "$status" -eq 0 ]
+    [ "$(calls unlock)" -eq 0 ]
+}
+
+@test "a lock left by a run that died is taken over" {
+    mkdir -p "$VW_EXEC_CACHE_DIR/lock"
+    sh -c 'exit 0' & dead=$!
+    wait "$dead"
+    echo "$dead" >"$VW_EXEC_CACHE_DIR/lock/pid"
+    run "$VW_EXEC" -q -e DB=db -- true
+    [ "$status" -eq 0 ]
+    [ ! -e "$VW_EXEC_CACHE_DIR/lock" ]
+}
+
+@test "a session invalidated mid-run says so" {
+    printf '%s' "$NAS_VALUE" >"$STUB_DIR/items/rotating"
+    : >"$STUB_DIR/items/rotating.revoke"
+    run --separate-stderr "$VW_EXEC" -e DB=db -e X=rotating -- sh -c ': >"$OUT"'
+    [ "$status" -eq 1 ]
+    [[ "$stderr" == *"the session stopped working while reading 'rotating'"* ]]
+    [ ! -e "$OUT" ]
+    refute_leak
 }
 
 @test "VW_EXEC_PASSWORD_ENV names the master password variable" {
@@ -137,17 +258,40 @@ refute_leak() {
     run "$VW_EXEC" -q -e DB=db -- sh -c 'printf %s "${MY_MASTER-unset}" >"$OUT"'
     [ "$status" -eq 0 ]
     [ "$(cat "$OUT")" = unset ]
-    grep -q '^unlock --passwordenv MY_MASTER --raw$' "$STUB_DIR/calls"
+    grep -q -- '^--nointeraction unlock --passwordenv MY_MASTER --raw$' "$STUB_DIR/calls"
 }
+
+# --- Servers ------------------------------------------------------------------
 
 @test "a login to a different server is replaced" {
     : >"$STUB_DIR/logged_in"
     printf https://other.example.test >"$STUB_DIR/server"
     run "$VW_EXEC" -q -e DB=db -- true
     [ "$status" -eq 0 ]
-    grep -q '^logout' "$STUB_DIR/calls"
+    [ "$(calls logout)" -eq 1 ]
     [ "$(cat "$STUB_DIR/server")" = "$BW_SERVER" ]
 }
+
+@test "BW_SERVER is compared as bw stores it" {
+    for url in https://vault.example.test/ vault.example.test vault.example.test//; do
+        BW_SERVER="$url" run "$VW_EXEC" -q -e DB=db -- true
+        [ "$status" -eq 0 ] || { echo "failed for $url"; return 1; }
+    done
+    [ "$(calls logout)" -eq 0 ]
+    [ "$(calls login)" -eq 1 ]
+}
+
+@test "a different server's login is left alone when there's no API key to replace it" {
+    : >"$STUB_DIR/logged_in"
+    printf https://other.example.test >"$STUB_DIR/server"
+    unset BW_CLIENTSECRET
+    run --separate-stderr "$VW_EXEC" -q -e DB=db -- true
+    [ "$status" -eq 1 ]
+    [[ "$stderr" == *"logged in to https://other.example.test, not"* ]]
+    [ "$(calls logout)" -eq 0 ]
+}
+
+# --- Failures -------------------------------------------------------------------
 
 @test "a missing item names the item and stops before the command" {
     run --separate-stderr "$VW_EXEC" -e DB=db -e X=nope -- sh -c ': >"$OUT"'
@@ -159,21 +303,25 @@ refute_leak() {
 }
 
 @test "an ambiguous name fails rather than picking one" {
-    run --separate-stderr "$VW_EXEC" -e X=twin -- true
+    run --separate-stderr "$VW_EXEC" -e DB=db -e X=twin -- true
     [ "$status" -eq 1 ]
     [[ "$stderr" == *"use its id"* ]]
+    refute_leak
 }
 
 @test "an empty password is refused" {
-    run --separate-stderr "$VW_EXEC" -e X=empty -- true
+    run --separate-stderr "$VW_EXEC" -e DB=db -e X=empty -- true
     [ "$status" -eq 1 ]
     [[ "$stderr" == *"item 'empty' has an empty password"* ]]
+    refute_leak
 }
 
 @test "a wrong master password fails at unlock" {
     BW_PASSWORD=wrong run --separate-stderr "$VW_EXEC" -e DB=db -- true
     [ "$status" -eq 1 ]
     [[ "$stderr" == *"unlock failed"* ]]
+    [ ! -e "$VW_EXEC_CACHE_DIR/lock" ]
+    refute_leak
 }
 
 @test "a locked vault with no way to unlock says what to do" {
@@ -193,6 +341,7 @@ refute_leak() {
 @test "usage errors are caught before bw is called" {
     for args in "-e DB=db true" "-e DB=db --" "-- true" "-e DB -- true" "-e 1X=db -- true" \
         "-e X-Y=db -- true" "-e DB= -- true" "-e BW_SESSION=db -- true" "-e BW_PASSWORD=db -- true" \
+        "-e _vw_x=db -- true" "-e IFS=db -- true" "-e DB=db -e DB=twin -- true" \
         "--bogus -- true" "-e"; do
         # shellcheck disable=SC2086 # word splitting is the point
         run "$VW_EXEC" $args

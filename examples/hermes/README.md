@@ -45,7 +45,14 @@ vw-exec: injected 1 variable(s): PGPASSWORD; command exited 0
 
 ## What this doesn't protect
 
-The skill tells the agent not to print secrets, but nothing enforces that. The agent can still
-run `bw get`, or a command that echoes its environment. The limits that hold regardless are
-step 1 and step 2: what the agent's account can read. The main README's
+**The vault account's own credentials are in every sandbox command's environment.**
+`docker_forward_env` gives `BW_PASSWORD`, `BW_CLIENTID` and `BW_CLIENTSECRET` to the whole
+sandbox, not only to vw-exec. A bare `env` or `printenv`, run while debugging something
+unrelated, would put the master password in the session. That is worse than leaking any one
+item. The skill forbids printing the environment anywhere in the sandbox, but a skill is an
+instruction, not a control.
+
+**Nothing enforces the skill.** The agent can still run `bw get`. The limits that hold
+regardless are steps 1 and 2: what the agent's account can read. Keep that collection small,
+and rotate the account's master password if it ever appears in a session. The main README's
 [threat model](../../README.md#threat-model) covers the rest.

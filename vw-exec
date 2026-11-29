@@ -10,7 +10,7 @@
 #   -h, --help    Show this help.
 #
 # Environment (all optional):
-#   BW_SESSION             Used as-is when it unlocks the vault.
+#   BW_SESSION             Used if it unlocks the vault.
 #   BW_SERVER              Server URL. bw is pointed at it, logging out
 #                          first if it was logged in to a different server.
 #   BW_CLIENTID            API key for `bw login --apikey`, used only when
@@ -21,117 +21,230 @@
 #                          kept between runs (default
 #                          ${XDG_CACHE_HOME:-$HOME/.cache}/vw-exec). Set it
 #                          to an empty string to cache nothing.
+#   VW_EXEC_SYNC           Set to 0 to skip the `bw sync` before each run.
 #
 # The command gets the current environment, plus the injected names, minus
 # BW_SESSION, BW_CLIENTID, BW_CLIENTSECRET and the master password variable.
 # Its own stdout and stderr pass through unchanged: vw-exec does not, and
 # cannot, stop the command printing what it was given. See README.md.
+#
+# Every variable of vw-exec's own starts with _vw_, and -e refuses that
+# prefix, so an injected name can never overwrite one of them.
 
 set -eu
 
 die() { echo "vw-exec: $*" >&2; exit 1; }
 usage() { sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; }
 is_name() { case "$1" in "" | [0-9]* | *[!A-Za-z0-9_]*) return 1 ;; esac; }
+# Never let bw prompt: its prompts would go to a discarded stderr and look
+# like a hang.
+bwc() { bw --nointeraction "$@"; }
+# bw stores the server URL with a scheme and without a trailing slash.
+norm_url() {
+    _vw_u="$1"
+    while [ "${_vw_u%/}" != "$_vw_u" ]; do _vw_u="${_vw_u%/}"; done
+    case "$_vw_u" in *://*) ;; ?*) _vw_u="https://$_vw_u" ;; esac
+    printf '%s' "$_vw_u"
+}
+status_now() {
+    _vw_st="$(bwc status 2>/dev/null)" || _vw_st=""
+    _vw_status="$(printf '%s' "$_vw_st" | sed -n 's/.*"status":"\([a-z]*\)".*/\1/p')"
+    _vw_server="$(printf '%s' "$_vw_st" | sed -n 's/.*"serverUrl":"\([^"]*\)".*/\1/p')"
+    [ -n "$_vw_status" ] || die "could not read 'bw status' (is bw installed?)"
+}
 
-pwvar="${VW_EXEC_PASSWORD_ENV:-BW_PASSWORD}"
-is_name "$pwvar" || die "VW_EXEC_PASSWORD_ENV is not a valid variable name: '$pwvar'"
+_vw_pwvar="${VW_EXEC_PASSWORD_ENV:-BW_PASSWORD}"
+is_name "$_vw_pwvar" || die "VW_EXEC_PASSWORD_ENV is not a valid variable name: '$_vw_pwvar'"
 
 # --- Arguments, all checked before bw is touched ----------------------------
-nl='
+_vw_nl='
 '
-pairs="" count=0 names="" quiet=0 sep=0
+_vw_pairs="" _vw_count=0 _vw_names="" _vw_quiet=0 _vw_sep=0
 while [ $# -gt 0 ]; do
     case "$1" in
         -h | --help) usage; exit 0 ;;
-        -q) quiet=1; shift ;;
+        -q) _vw_quiet=1; shift ;;
         -e)
             [ $# -ge 2 ] || die "-e needs NAME=ITEM"
             case "$2" in *=*) ;; *) die "-e takes NAME=ITEM, got '$2'" ;; esac
-            name="${2%%=*}" item="${2#*=}"
-            is_name "$name" || die "'$name' is not a valid environment variable name"
-            case "$name" in
-                BW_SESSION | BW_CLIENTID | BW_CLIENTSECRET | "$pwvar")
-                    die "refusing to set $name, which vw-exec itself uses" ;;
+            _vw_name="${2%%=*}" _vw_item="${2#*=}"
+            is_name "$_vw_name" || die "'$_vw_name' is not a valid environment variable name"
+            case "$_vw_name" in
+                BW_SESSION | BW_CLIENTID | BW_CLIENTSECRET | "$_vw_pwvar" | _vw_* | IFS)
+                    die "refusing to set $_vw_name, which vw-exec itself uses" ;;
             esac
-            [ -n "$item" ] || die "-e $name= names no item"
-            case "$item" in *"$nl"*) die "item names may not contain a newline" ;; esac
-            pairs="$pairs$2$nl" count=$((count + 1)) names="$names $name"
+            case "$_vw_names " in *" $_vw_name "*) die "$_vw_name is given more than once" ;; esac
+            [ -n "$_vw_item" ] || die "-e $_vw_name= names no item"
+            case "$_vw_item" in *"$_vw_nl"*) die "item names may not contain a newline" ;; esac
+            _vw_pairs="$_vw_pairs$2$_vw_nl" _vw_count=$((_vw_count + 1)) _vw_names="$_vw_names $_vw_name"
             shift 2 ;;
-        --) sep=1; shift; break ;;
+        --) _vw_sep=1; shift; break ;;
         *) die "unknown argument '$1' (try --help)" ;;
     esac
 done
-[ "$sep" = 1 ] || die "a '--' is required before the command"
+[ "$_vw_sep" = 1 ] || die "a '--' is required before the command"
 [ $# -gt 0 ] || die "no command given after '--'"
-[ "$count" -gt 0 ] || die "nothing to inject: give at least one -e NAME=ITEM"
+[ "$_vw_count" -gt 0 ] || die "nothing to inject: give at least one -e NAME=ITEM"
+
+# --- The session cache ---------------------------------------------------------
+# An empty VW_EXEC_CACHE_DIR, or no HOME to put the default under, means no cache.
+if [ "${VW_EXEC_CACHE_DIR+set}" = set ]; then _vw_cache="$VW_EXEC_CACHE_DIR"
+elif [ -n "${XDG_CACHE_HOME:-}" ]; then _vw_cache="$XDG_CACHE_HOME/vw-exec"
+elif [ -n "${HOME:-}" ]; then _vw_cache="$HOME/.cache/vw-exec"
+else _vw_cache=""
+fi
+_vw_session_file="${_vw_cache:+$_vw_cache/session}"
+if [ -n "$_vw_cache" ] && [ -d "$_vw_cache" ]; then
+    # A directory others can write to would let them swap the key file.
+    case "$(ls -ld "$_vw_cache")" in
+        ?????w????* | ????????w?*) die "$_vw_cache is writable by others; use a private directory" ;;
+    esac
+fi
 
 # --- Log in and unlock, idempotently -----------------------------------------
-cache="${VW_EXEC_CACHE_DIR-${XDG_CACHE_HOME:-$HOME/.cache}/vw-exec}"
-session_file="${cache:+$cache/session}"
-if [ -z "${BW_SESSION:-}" ] && [ -n "$session_file" ] && [ -r "$session_file" ]; then
-    BW_SESSION="$(cat "$session_file")"
+# Order: an unlocked BW_SESSION, then the cached key, then a fresh unlock.
+status_now
+if [ "$_vw_status" = locked ] && [ -n "$_vw_session_file" ] && [ -r "$_vw_session_file" ]; then
+    _vw_given="${BW_SESSION-}" _vw_had_given="${BW_SESSION+set}"
+    BW_SESSION="$(cat "$_vw_session_file")"
     export BW_SESSION
+    status_now
+    if [ "$_vw_status" != unlocked ]; then
+        if [ -n "$_vw_had_given" ]; then BW_SESSION="$_vw_given"; else unset BW_SESSION; fi
+    fi
 fi
 
-# `bw status` is one line of JSON on stdout. sed rather than jq, so that bw
-# and a POSIX shell are the only dependencies.
-st="$(bw status 2>/dev/null)" || st=""
-status="$(printf '%s' "$st" | sed -n 's/.*"status":"\([a-z]*\)".*/\1/p')"
-server="$(printf '%s' "$st" | sed -n 's/.*"serverUrl":"\([^"]*\)".*/\1/p')"
-[ -n "$status" ] || die "could not read 'bw status' (is bw installed?)"
+_vw_have_key=0
+[ -n "${BW_CLIENTID:-}" ] && [ -n "${BW_CLIENTSECRET:-}" ] && _vw_have_key=1
 
-if [ -n "${BW_SERVER:-}" ] && [ "$status" != unauthenticated ] && [ "$server" != "$BW_SERVER" ]; then
-    bw logout >/dev/null 2>&1 || true
-    status=unauthenticated
+if [ -n "${BW_SERVER:-}" ] && [ "$_vw_status" != unauthenticated ] &&
+    [ "$(norm_url "$_vw_server")" != "$(norm_url "$BW_SERVER")" ]; then
+    # Check before logging out, so a login we can't replace is left alone.
+    [ "$_vw_have_key" = 1 ] ||
+        die "bw is logged in to $_vw_server, not $BW_SERVER: log in there, or set BW_CLIENTID and BW_CLIENTSECRET"
+    bwc logout >/dev/null 2>&1 || true
+    _vw_status=unauthenticated
 fi
 
-if [ "$status" = unauthenticated ]; then
-    [ -n "${BW_CLIENTID:-}" ] && [ -n "${BW_CLIENTSECRET:-}" ] ||
+if [ "$_vw_status" = unauthenticated ]; then
+    [ "$_vw_have_key" = 1 ] ||
         die "bw is not logged in: run 'bw login', or set BW_CLIENTID and BW_CLIENTSECRET"
     if [ -n "${BW_SERVER:-}" ]; then
-        bw config server "$BW_SERVER" >/dev/null 2>&1 || die "could not point bw at $BW_SERVER"
+        bwc config server "$BW_SERVER" >/dev/null 2>&1 || die "could not point bw at $BW_SERVER"
     fi
-    bw login --apikey --quiet >/dev/null 2>&1 || die "API key login failed"
-    status=locked
+    bwc login --apikey --quiet >/dev/null 2>&1 || die "API key login failed"
+    _vw_status=locked
 fi
 
-if [ "$status" != unlocked ]; then
-    eval "pw=\${$pwvar:-}"
-    [ -n "$pw" ] || die "the vault is locked: set $pwvar, or export BW_SESSION=\"\$(bw unlock --raw)\""
-    unset pw
-    BW_SESSION="$(bw unlock --passwordenv "$pwvar" --raw 2>/dev/null)" && [ -n "$BW_SESSION" ] ||
-        die "unlock failed (wrong master password in $pwvar?)"
-    export BW_SESSION
-    if [ -n "$session_file" ]; then
-        (umask 077 && mkdir -p "$cache" && printf '%s' "$BW_SESSION" >"$session_file") ||
-            die "could not write $session_file"
+if [ "$_vw_status" != unlocked ]; then
+    eval "_vw_pw=\${$_vw_pwvar:-}"
+    [ -n "$_vw_pw" ] || die "the vault is locked: set $_vw_pwvar, or export BW_SESSION=\"\$(bw unlock --raw)\""
+    unset _vw_pw
+    # Each unlock invalidates every earlier session key, so concurrent runs
+    # take turns: mkdir is atomic. The lock holds the owner's pid, so a lock
+    # left by a run that died is taken over.
+    _vw_lock=""
+    if [ -n "$_vw_cache" ]; then
+        (umask 077 && mkdir -p "$_vw_cache") || die "could not create $_vw_cache"
+        _vw_lock="$_vw_cache/lock" _vw_tries=0
+        until mkdir "$_vw_lock" 2>/dev/null; do
+            _vw_owner="$(cat "$_vw_lock/pid" 2>/dev/null || true)"
+            if [ -n "$_vw_owner" ] && ! kill -0 "$_vw_owner" 2>/dev/null; then
+                rm -f "$_vw_lock/pid"; rmdir "$_vw_lock" 2>/dev/null || true
+                continue
+            fi
+            _vw_tries=$((_vw_tries + 1))
+            [ "$_vw_tries" -le 60 ] || die "timed out waiting for another vw-exec to unlock ($_vw_lock)"
+            sleep 1
+        done
+        echo $$ >"$_vw_lock/pid"
+        trap 'rm -f "$_vw_lock/pid"; rmdir "$_vw_lock" 2>/dev/null' EXIT
+        # Another run may have unlocked while this one waited.
+        if [ -r "$_vw_session_file" ]; then
+            BW_SESSION="$(cat "$_vw_session_file")"
+            export BW_SESSION
+            status_now
+        fi
     fi
-    bw sync --quiet >/dev/null 2>&1 || true
+    if [ "$_vw_status" != unlocked ]; then
+        BW_SESSION="$(bwc unlock --passwordenv "$_vw_pwvar" --raw 2>/dev/null)" && [ -n "$BW_SESSION" ] ||
+            die "unlock failed (wrong master password in $_vw_pwvar?)"
+        export BW_SESSION
+        if [ -n "$_vw_session_file" ]; then
+            # Written to a private temporary file and renamed into place, so the
+            # key file is always mode 0600, whatever was there before.
+            _vw_tmp="$_vw_session_file.$$"
+            if ! { (umask 077 && printf '%s' "$BW_SESSION" >"$_vw_tmp") && mv -f "$_vw_tmp" "$_vw_session_file"; }; then
+                rm -f "$_vw_tmp"
+                die "could not write $_vw_session_file"
+            fi
+        fi
+    fi
+    if [ -n "$_vw_lock" ]; then
+        rm -f "$_vw_lock/pid"; rmdir "$_vw_lock" 2>/dev/null || true
+        trap - EXIT
+    fi
 fi
 
-# --- Fetch and export ---------------------------------------------------------
-# A value goes from command substitution into this shell's environment and
-# nowhere else: never echoed, never an argument, never written to a file.
-# bw's stderr is dropped, so its messages cannot carry any part of a value.
+# bw answers `get` from its local copy of the vault, so pull changes first:
+# otherwise a rotated password stays stale, and a newly shared item missing,
+# for as long as the session lasts. Offline, the local copy is still used.
+[ "${VW_EXEC_SYNC:-1}" = 0 ] || bwc sync --quiet >/dev/null 2>&1 || true
+
+# --- Fetch, then export ---------------------------------------------------------
+# A value goes from command substitution into a shell variable and from there
+# into the environment, and nowhere else: never echoed, never an argument,
+# never written to a file. bw's stderr is dropped, so its messages cannot
+# carry any part of a value. Nothing is exported until every fetch has
+# succeeded, so an injected PATH or NODE_OPTIONS cannot affect bw.
 set -f
-ifs="$IFS" IFS="$nl"
-for pair in $pairs; do
-    IFS="$ifs"
-    name="${pair%%=*}" item="${pair#*=}"
-    value="$(bw get password "$item" 2>/dev/null)" ||
-        die "could not read item '$item' (not found, or the name matches several items: use its id)"
-    [ -n "$value" ] || die "item '$item' has an empty password"
-    eval "export $name=\"\$value\""
+_vw_ifs="$IFS" IFS="$_vw_nl"
+_vw_i=0
+for _vw_pair in $_vw_pairs; do
+    IFS="$_vw_ifs"
+    _vw_i=$((_vw_i + 1))
+    _vw_item="${_vw_pair#*=}"
+    if ! _vw_value="$(bwc get password "$_vw_item" 2>/dev/null)"; then
+        status_now
+        [ "$_vw_status" = unlocked ] ||
+            die "the session stopped working while reading '$_vw_item' (another bw unlock invalidates earlier sessions); run again"
+        die "could not read item '$_vw_item' (not found, or the name matches several items: use its id)"
+    fi
+    [ -n "$_vw_value" ] || die "item '$_vw_item' has an empty password"
+    eval "_vw_v$_vw_i=\"\$_vw_value\""
 done
-unset value
-IFS="$ifs"
+IFS="$_vw_ifs"
+set +f
+unset _vw_value
+
+_vw_i=0
+set -f
+for _vw_name in $_vw_names; do
+    _vw_i=$((_vw_i + 1))
+    eval "export $_vw_name=\"\$_vw_v$_vw_i\"; unset _vw_v$_vw_i"
+done
 set +f
 
 # --- Run ---------------------------------------------------------------------
-unset BW_SESSION BW_CLIENTID BW_CLIENTSECRET "$pwvar"
-[ "$quiet" = 1 ] && exec "$@"
-set +e
-"$@"
-rc=$?
-echo "vw-exec: injected $count variable(s):$names; command exited $rc" >&2
-exit "$rc"
+unset BW_SESSION BW_CLIENTID BW_CLIENTSECRET "$_vw_pwvar"
+[ "$_vw_quiet" = 1 ] && exec "$@"
+
+# The command runs as a child so the summary can follow it. A signal sent to
+# vw-exec is passed on, so the command (which holds the secrets) never
+# outlives it. An asynchronous command gets stdin from /dev/null unless it is
+# redirected explicitly, and dash and busybox ignore a plain 0<&0, so stdin is
+# passed through a spare descriptor.
+exec 9<&0
+"$@" 0<&9 9<&- &
+_vw_child=$!
+exec 9<&-
+trap 'kill -TERM "$_vw_child" 2>/dev/null' TERM
+trap 'kill -INT "$_vw_child" 2>/dev/null' INT
+trap 'kill -HUP "$_vw_child" 2>/dev/null' HUP
+while :; do
+    _vw_rc=0
+    wait "$_vw_child" || _vw_rc=$?
+    kill -0 "$_vw_child" 2>/dev/null || break
+done
+echo "vw-exec: injected $_vw_count variable(s):$_vw_names; command exited $_vw_rc" >&2
+exit "$_vw_rc"

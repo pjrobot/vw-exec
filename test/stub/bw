@@ -1,18 +1,25 @@
 #!/bin/sh
 # A stand-in for the Bitwarden CLI, for the bats suite. It models only what
-# vw-exec relies on: login state, the server URL, the session key an unlock
-# returns, and `get password`. State lives in $STUB_DIR:
+# vw-exec relies on: login state, the server URL (normalised as real bw does),
+# the session key an unlock returns (which invalidates earlier ones), and
+# `get password`. State lives in $STUB_DIR:
 #
 #   calls          every invocation's arguments, one line each
 #   server         the configured server URL
 #   logged_in      present once `login --apikey` has succeeded
 #   session_key    the key the last unlock returned; BW_SESSION must match
 #   items/<name>   an item, holding its password ("" for an empty one)
-#   items/<name>.dup  makes <name> match more than one item
+#   items/<name>.dup     makes <name> match more than one item
+#   items/<name>.revoke  reading <name> invalidates the session first, as
+#                        another process's unlock would
+#
+# Every call must pass --nointeraction first: vw-exec must never let bw prompt.
 
 set -eu
 : "${STUB_DIR:?}"
 printf '%s\n' "$*" >>"$STUB_DIR/calls"
+[ "${1:-}" = --nointeraction ] || { echo "stub bw: called without --nointeraction: $*" >&2; exit 2; }
+shift
 
 state() {
     if [ ! -e "$STUB_DIR/logged_in" ]; then echo unauthenticated
@@ -30,7 +37,10 @@ case "$1" in
     config)
         [ "$2" = server ] || exit 2
         [ ! -e "$STUB_DIR/logged_in" ] || { echo "Logout required before server config update." >&2; exit 1; }
-        printf '%s' "$3" >"$STUB_DIR/server" ;;
+        url="$3"
+        while [ "${url%/}" != "$url" ]; do url="${url%/}"; done
+        case "$url" in *://*) ;; *) url="https://$url" ;; esac
+        printf '%s' "$url" >"$STUB_DIR/server" ;;
     login)
         [ "${BW_CLIENTID:-}" = stub-id ] && [ "${BW_CLIENTSECRET:-}" = stub-secret ] ||
             { echo "client_id or client_secret is incorrect" >&2; exit 1; }
@@ -48,6 +58,7 @@ case "$1" in
         : ;;
     get)
         [ "$2" = password ] || exit 2
+        [ ! -e "$STUB_DIR/items/$3.revoke" ] || printf revoked >"$STUB_DIR/session_key"
         [ "$(state)" = unlocked ] || { echo "Vault is locked." >&2; exit 1; }
         [ ! -e "$STUB_DIR/items/$3.dup" ] || { echo "More than one result was found." >&2; exit 1; }
         [ -e "$STUB_DIR/items/$3" ] || { echo "Not found." >&2; exit 1; }

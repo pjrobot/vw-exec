@@ -13,7 +13,9 @@ make check   # both
 
 Locally you need shellcheck and bats on `PATH`. CI installs pinned versions of both, plus
 TruffleHog, with `scripts/install-ci-tools.sh`. The Forgejo workflow (`.forgejo/`) and the GitHub
-mirror's (`.github/`) both run it and must stay equivalent.
+mirror's (`.github/`) both run it, and their steps must stay the same. Only the checkout action
+differs: each forge has its own (`data.forgejo.org/actions/checkout`, `actions/checkout`),
+versioned separately.
 
 ## Invariants
 
@@ -21,6 +23,10 @@ mirror's (`.github/`) both run it and must stay equivalent.
   point of the tool. Every new path through the script needs a test that calls `refute_leak`.
 - **bw's stderr is discarded, never relayed.** Its messages could carry part of a value.
   Errors name the item instead.
+- **vw-exec's own variables all start with `_vw_`**, and `-e` refuses that prefix, so an
+  injected name can't overwrite one. Nothing is exported until every item is read.
+- **Every `bw` call goes through `bwc`**, which adds `--nointeraction`. The stub fails any call
+  without it.
 - **Arguments are checked before `bw` is called.** The usage-errors test asserts that `bw`
   was never invoked.
 - **POSIX sh, with `bw` and a shell as the only dependencies.** No bash, jq or python.

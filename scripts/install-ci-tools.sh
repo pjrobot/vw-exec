@@ -16,7 +16,11 @@ BATS_VERSION="v1.14.0"
 TRUFFLEHOG_VERSION="v3.100.0"
 
 # ShellCheck ships only as .tar.xz, and a slim runner image may lack xz.
-command -v xz >/dev/null || { apt-get update -qq && apt-get install -y -qq xz-utils; }
+if ! command -v xz >/dev/null; then
+    sudo=""
+    [ "$(id -u)" = 0 ] || sudo=sudo
+    $sudo apt-get update -qq && $sudo apt-get install -y -qq xz-utils
+fi
 
 tmp="$(mktemp -d)"
 mkdir -p "$dir/bin"
