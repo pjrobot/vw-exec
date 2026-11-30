@@ -13,7 +13,7 @@ SHELLCHECK_VERSION="v0.11.0"
 # renovate: datasource=github-releases depName=bats-core/bats-core
 BATS_VERSION="v1.14.0"
 # renovate: datasource=github-releases depName=trufflesecurity/trufflehog
-TRUFFLEHOG_VERSION="v3.100.0"
+TRUFFLEHOG_VERSION="v3.100.1"
 
 # ShellCheck ships only as .tar.xz, and a slim runner image may lack xz.
 if ! command -v xz >/dev/null; then
