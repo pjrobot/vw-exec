@@ -9,7 +9,7 @@ set -eu
 dir="${1:?usage: $0 DIR}"
 
 # renovate: datasource=github-releases depName=koalaman/shellcheck
-SHELLCHECK_VERSION="v0.11.0"
+SHELLCHECK_VERSION="v0.12.0"
 # renovate: datasource=github-releases depName=bats-core/bats-core
 BATS_VERSION="v1.14.0"
 # renovate: datasource=github-releases depName=trufflesecurity/trufflehog
