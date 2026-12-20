@@ -6,11 +6,14 @@ environment. This file is for anyone (person or agent) changing it.
 ## Commands
 
 ```sh
-make lint    # shellcheck
-make test    # bats test/
-make check   # both
-make install # to $(PREFIX)/bin, default /usr/local
+mise run lint    # shellcheck
+mise run test    # bats test/
+mise run check   # both
+mise run install # to $PREFIX/bin, default /usr/local
 ```
+
+The tasks are plain POSIX `sh` scripts in `mise-tasks/`. CI runs them directly, and so can
+anyone without mise (`mise-tasks/check`).
 
 Locally you need shellcheck and bats on `PATH`. CI installs pinned versions of both, plus
 TruffleHog, with `scripts/install-ci-tools.sh`. The Forgejo workflow (`.forgejo/`) and the GitHub
@@ -23,7 +26,7 @@ versioned separately.
 1. Set `_vw_version` in `vw-exec`, and turn `(unreleased)` in `CHANGELOG.md` into the date.
 2. Merge, then tag the merge commit `v<version>` on Forgejo and push the tag.
 3. The push mirror carries the tag to GitHub, where `.github/workflows/release.yml` checks that
-   the tag matches `vw-exec --version`, runs `make check`, and publishes the script with its
+   the tag matches `vw-exec --version`, runs `mise-tasks/check`, and publishes the script with its
    `vw-exec.sha256`. That is what the README's install steps and the Hermes Dockerfile download.
 4. Add a new `## <next> (unreleased)` section to the changelog.
 

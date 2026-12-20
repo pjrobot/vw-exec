@@ -1,0 +1,7 @@
+#!/bin/sh
+#MISE description="shellcheck the script, the stubs, the helper scripts and the bats suites"
+# CI runs this file directly (.forgejo/ and .github/ workflows), so it needs nothing from mise.
+set -eu
+cd "$(dirname "$0")/.."
+shellcheck -s sh vw-exec test/stub/bw scripts/install-ci-tools.sh scripts/live-check.sh mise-tasks/*
+shellcheck -s bash test/*.bats

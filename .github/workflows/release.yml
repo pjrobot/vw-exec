@@ -26,7 +26,7 @@ jobs:
           echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
 
       - name: Check
-        run: make check
+        run: mise-tasks/check
 
       - name: The tag matches the script's version
         run: test "$(./vw-exec --version)" = "vw-exec ${GITHUB_REF_NAME#v}"
