@@ -34,9 +34,15 @@ master password, so the account's access is the most the agent can ever leak.
    which passes them by name from Hermes' environment, so they're never written in the
    config. The state directory must be on a volume that persists between tool calls.
 6. **Put the credentials in Hermes' `.env`**: [`env.example`](env.example).
-7. **Install the skill**: [`skills/vaultwarden/SKILL.md`](skills/vaultwarden/SKILL.md), in a
-   directory listed under `skills.external_dirs`. It tells the agent to use vw-exec and never
-   `bw get`.
+7. **Install the skill**: [`skills/vw-exec/SKILL.md`](skills/vw-exec/SKILL.md). It tells the
+   agent to use vw-exec and never `bw get`. Install it straight from GitHub:
+
+   ```sh
+   hermes skills install pjrobot/vw-exec/examples/hermes/skills/vw-exec
+   ```
+
+   Or copy the `skills/vw-exec/` directory into a directory listed under
+   `skills.external_dirs`.
 
 Then ask the agent for something that needs a credential, and check what came back. The
 session should show the command and its output, plus one line from vw-exec naming the
