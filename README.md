@@ -94,7 +94,7 @@ where the one-liner stops being enough:
    checksum:
 
    ```sh
-   v=0.1.0
+   v=0.2.0
    curl -fsSLO "https://github.com/pjrobot/vw-exec/releases/download/v$v/vw-exec"
    curl -fsSLO "https://github.com/pjrobot/vw-exec/releases/download/v$v/vw-exec.sha256"
    sha256sum -c vw-exec.sha256
@@ -327,7 +327,11 @@ What has been checked:
     command's environment;
   - two runs at once, with a cached session.
 
-  Two logins racing for the lock were tested only against the stub.
+  Two logins racing for the lock were tested only against the stub. The script in 0.2.0 is the
+  same apart from its version line.
+- **Hermes plugin, 0.2.0:** `hermes plugins validate` passes, with a `safe` security scan, on
+  Hermes Agent v1.0.7 (as `hermes --version` reports it). Installed there from GitHub, its
+  skill was listed as `vw-exec:vw-exec` and a new session quoted its prompt section verbatim.
 
 It should also work with Bitwarden's own servers, since it only uses the password-manager CLI.
 
