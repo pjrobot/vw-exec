@@ -250,7 +250,9 @@ damage stops at those items. [Running unattended](#running-unattended) has the s
 [Hermes Agent](https://github.com/NousResearch/hermes-agent):
 - the lines that add `bw` and vw-exec to the sandbox image;
 - the config that passes the credentials in by name;
-- a skill that teaches the agent to use vw-exec instead of `bw get`.
+- a Hermes plugin, in [`plugin/`](plugin/): an always-on prompt section that forbids printing a
+  secret or the environment, and a skill that teaches the agent to use vw-exec instead of
+  `bw get`.
 
 The same shape works for any agent that runs shell commands in a container, and the skill's text
 works as instructions for other agents too.

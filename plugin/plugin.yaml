@@ -1,0 +1,17 @@
+name: vw-exec
+# Kept equal to the newest version in CHANGELOG.md (test/plugin.bats checks it).
+version: 0.2.0
+manifest_version: 2
+api_version: 1
+# register_system_prompt_section first shipped in a stable release in 0.21.6.
+requires_hermes: ">=0.21.6"
+description: >-
+  Let the agent use passwords from a Vaultwarden vault without seeing them: an
+  always-on prompt section that keeps secrets and the sandbox's environment out
+  of the transcript, plus a skill for running commands through vw-exec. vw-exec,
+  bw and the vault account's credentials go in the terminal sandbox, set up
+  separately.
+author: Peter Ramsay
+license: MIT
+homepage: https://github.com/pjrobot/vw-exec
+tags: [secrets, vaultwarden, bitwarden, credentials, security]

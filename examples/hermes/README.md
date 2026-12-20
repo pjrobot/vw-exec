@@ -34,15 +34,18 @@ master password, so the account's access is the most the agent can ever leak.
    which passes them by name from Hermes' environment, so they're never written in the
    config. The state directory must be on a volume that persists between tool calls.
 6. **Put the credentials in Hermes' `.env`**: [`env.example`](env.example).
-7. **Install the skill**: [`skills/vw-exec/SKILL.md`](skills/vw-exec/SKILL.md). It tells the
-   agent to use vw-exec and never `bw get`. Install it straight from GitHub:
+7. **Install the plugin**: [`plugin/`](../../plugin/). It adds an always-on prompt section,
+   which forbids printing a secret or the environment in every session, and the
+   `vw-exec:vw-exec` skill, which tells the agent how to use vw-exec:
 
    ```sh
-   hermes skills install pjrobot/vw-exec/examples/hermes/skills/vw-exec
+   hermes plugins install pjrobot/vw-exec/plugin --enable
    ```
 
-   Or copy the `skills/vw-exec/` directory into a directory listed under
-   `skills.external_dirs`.
+   Then restart the gateway. To use the skill alone, without the always-on section:
+   `hermes skills install pjrobot/vw-exec/plugin/skills/vw-exec`, or copy that directory into one
+   listed under `skills.external_dirs`. [`plugin/prompt.md`](../../plugin/prompt.md) says how to
+   paste the section into `SOUL.md` instead.
 
 Then ask the agent for something that needs a credential, and check what came back. The
 session should show the command and its output, plus one line from vw-exec naming the
@@ -58,10 +61,10 @@ vw-exec: injected 1 variable(s): PGPASSWORD
 `docker_forward_env` gives `BW_PASSWORD`, `BW_CLIENTID` and `BW_CLIENTSECRET` to the whole
 sandbox, not only to vw-exec. A bare `env` or `printenv`, run while debugging something
 unrelated, would put the master password in the session. That is worse than leaking any one
-item. The skill forbids printing the environment anywhere in the sandbox, but a skill is an
-instruction, not a control.
+item. The plugin's prompt section forbids printing the environment anywhere in the sandbox,
+but it is an instruction, not a control.
 
-**Nothing enforces the skill.** The agent can still run `bw get`. The limits that hold
-regardless are steps 1 and 2: what the agent's account can read. Keep that collection small,
+**Nothing enforces the plugin or the skill.** The agent can still run `bw get`. The limits
+that hold regardless are steps 1 and 2: what the agent's account can read. Keep that collection small,
 and rotate the account's master password if it ever appears in a session. The main README's
 [threat model](../../README.md#threat-model) covers the rest.
