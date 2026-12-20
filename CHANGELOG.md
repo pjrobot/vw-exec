@@ -1,6 +1,8 @@
 # Changelog
 
-## 0.2.0 (unreleased)
+## 0.2.0 (2026-12-20)
+
+The Hermes plugin. The script is unchanged apart from its version.
 
 - A Hermes plugin, in `plugin/`: `hermes plugins install pjrobot/vw-exec/plugin --enable`. It
   adds an always-on prompt section that forbids printing a secret or the sandbox's environment
