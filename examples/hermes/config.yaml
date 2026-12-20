@@ -26,4 +26,4 @@ terminal:
 
 skills:
   external_dirs:
-    - "/opt/hermes-skills"   # holds ./skills/vaultwarden/
+    - "/opt/hermes-skills"   # holds ./skills/vw-exec/

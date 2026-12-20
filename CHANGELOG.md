@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.1 (unreleased)
+
+- The Hermes example skill is now called `vw-exec` (was `vaultwarden`), in
+  `examples/hermes/skills/vw-exec/`, so it doesn't clash with the `vaultwarden` plugin in the
+  Hermes plugin catalog. The Hermes README shows how to install it with `hermes skills install`.
+
 ## 0.1.0 (2026-11-29)
 
 The first release.

@@ -1,5 +1,5 @@
 ---
-name: vaultwarden
+name: vw-exec
 description: "How to use a password from the Vaultwarden vault without it entering this conversation: run the command through vw-exec. Load before any task that needs a credential (a database password, an API token) that lives in the vault."
 version: 1.1.0
 ---
