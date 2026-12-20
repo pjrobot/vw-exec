@@ -1,10 +1,14 @@
 # Changelog
 
-## 0.1.1 (unreleased)
+## 0.2.0 (unreleased)
 
-- The Hermes example skill is now called `vw-exec` (was `vaultwarden`), in
-  `examples/hermes/skills/vw-exec/`, so it doesn't clash with the `vaultwarden` plugin in the
-  Hermes plugin catalog. The Hermes README shows how to install it with `hermes skills install`.
+- A Hermes plugin, in `plugin/`: `hermes plugins install pjrobot/vw-exec/plugin --enable`. It
+  adds an always-on prompt section that forbids printing a secret or the sandbox's environment
+  in any session, and bundles the skill as `vw-exec:vw-exec`. It makes no network calls, runs
+  no commands and reads no credentials itself.
+- The Hermes skill is now called `vw-exec` (was `vaultwarden`), so it doesn't clash with the
+  `vaultwarden` plugin in the Hermes plugin catalog, and it lives in `plugin/skills/vw-exec/`.
+  It can still be installed alone with `hermes skills install`.
 - The skill no longer names `printenv` in its list of commands never to run. Hermes' skill
   security scan blocked any community skill containing the word, even in a prohibition, so
   `hermes skills install` refused it. "Never print the environment" still covers it.
