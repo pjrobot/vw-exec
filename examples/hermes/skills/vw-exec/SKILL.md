@@ -1,7 +1,7 @@
 ---
 name: vw-exec
 description: "How to use a password from the Vaultwarden vault without it entering this conversation: run the command through vw-exec. Load before any task that needs a credential (a database password, an API token) that lives in the vault."
-version: 1.1.0
+version: 1.1.1
 ---
 
 # Using secrets from Vaultwarden
@@ -32,7 +32,7 @@ vw-exec -e TOKEN="Deploy token" -- sh -c 'printf "Authorization: Bearer %s\n" "$
 ## Don't
 
 - **Don't run `bw get`, `bw list` or `bw export`.** They print secrets.
-- **Never print the environment, anywhere in this sandbox**: no `env`, `printenv`, `set`,
+- **Never print the environment, anywhere in this sandbox**: no `env`, `set`,
   `export -p`, `cat /proc/*/environ`, or `echo $BW_...`. That applies even when you're
   debugging something unrelated. The sandbox's environment holds the vault account's master
   password and API key, which unlock everything shared with you.

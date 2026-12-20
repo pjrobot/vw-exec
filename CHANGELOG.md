@@ -5,6 +5,9 @@
 - The Hermes example skill is now called `vw-exec` (was `vaultwarden`), in
   `examples/hermes/skills/vw-exec/`, so it doesn't clash with the `vaultwarden` plugin in the
   Hermes plugin catalog. The Hermes README shows how to install it with `hermes skills install`.
+- The skill no longer names `printenv` in its list of commands never to run. Hermes' skill
+  security scan blocked any community skill containing the word, even in a prohibition, so
+  `hermes skills install` refused it. "Never print the environment" still covers it.
 
 ## 0.1.0 (2026-11-29)
 
