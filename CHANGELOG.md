@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.1 (2026-12-21)
+
+The Hermes plugin's wording. The script is unchanged apart from its version.
+
+- The prompt section and the skill now forbid `bw get`, `bw list` and `bw export` "directly or
+  through a wrapper script". A sandbox with its own wrapper over `bw` (one that logs in and then
+  runs `bw get` for you) was otherwise not covered by the rule. The skill also says that
+  `list items` prints passwords, and to ask the user for an item's name rather than search.
+
 ## 0.2.0 (2026-12-20)
 
 The Hermes plugin. The script is unchanged apart from its version.

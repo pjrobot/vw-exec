@@ -13,9 +13,10 @@ deploy.
 
 ## What it adds
 
-- **An always-on prompt section** (about 650 characters). It tells the agent to
+- **An always-on prompt section** (about 700 characters). It tells the agent to
   reach vault passwords only through vw-exec, never to run `bw get`, `bw list`
-  or `bw export`, and never to print the environment. It has to be always on:
+  or `bw export`, directly or through a wrapper, and never to print the
+  environment. It has to be always on:
   the sandbox's environment holds the vault account's master password, and a
   stray `env` while debugging something unrelated is the likeliest leak. An
   on-demand skill would not be loaded in that session.

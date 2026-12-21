@@ -21,7 +21,7 @@ _COMMENT = re.compile(r"<!--.*?-->\s*", re.S)
 _FRONTMATTER = re.compile(r"\A---\n(.*?)\n---\n", re.S)
 
 # Hermes DROPS a section over this size rather than truncating it, with only a
-# log warning to show for it. The paragraph is about 650 characters today.
+# log warning to show for it. The paragraph is about 700 characters today.
 _MAX_CHARS = 2000
 
 # The manifest name, read from plugin.yaml: the capability probe that
