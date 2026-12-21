@@ -1,6 +1,6 @@
 name: vw-exec
 # Kept equal to the newest version in CHANGELOG.md (test/plugin.bats checks it).
-version: 0.2.0
+version: 0.2.1
 manifest_version: 2
 api_version: 1
 # register_system_prompt_section first shipped in a stable release in 0.21.6.
