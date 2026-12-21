@@ -102,7 +102,8 @@ where the one-liner stops being enough:
    ```
 
    On macOS, check it with `shasum -a 256 -c vw-exec.sha256`. Or clone the repo and run
-   `make install` (to `/usr/local/bin`; set `PREFIX` to change it).
+   `mise-tasks/install` (to `/usr/local/bin`; set `PREFIX` to change it). It's a plain
+   script, so you don't need [mise](https://mise.jdx.dev); with it, `mise run install`.
    Either way, read the script first: it is short, and it handles your vault's master password.
 
 3. **Unlock, and try it** with any item in your vault:
@@ -347,9 +348,9 @@ VW_EXEC_CHECK_ITEM="vw-exec live check" VW_EXEC_CHECK_VALUE="the item's password
 ## Development
 
 ```sh
-make lint    # shellcheck
-make test    # bats
-make check   # both
+mise run lint    # shellcheck
+mise run test    # bats
+mise run check   # both
 ```
 
 Both run in CI on every push and pull request, with the tool versions pinned in

@@ -31,10 +31,10 @@ jobs:
           echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
 
       - name: Lint
-        run: make lint
+        run: mise-tasks/lint
 
       - name: Test
-        run: make test
+        run: mise-tasks/test
 
       - name: Scan the history for secrets
         run: trufflehog git file://. --results=verified,unknown --fail --no-update

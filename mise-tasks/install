@@ -1,0 +1,8 @@
+#!/bin/sh
+#MISE description="Install vw-exec to $PREFIX/bin (default /usr/local; DESTDIR for staging)"
+# Works without mise too: mise-tasks/install, or PREFIX=~/.local mise-tasks/install.
+set -eu
+cd "$(dirname "$0")/.."
+prefix="${PREFIX:-/usr/local}"
+install -d "${DESTDIR:-}$prefix/bin"
+install -m 0755 vw-exec "${DESTDIR:-}$prefix/bin/vw-exec"
