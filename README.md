@@ -1,4 +1,15 @@
-# vw-exec
+<p align="center">
+  <img src="assets/icon.png" width="160" alt="">
+</p>
+
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)"
+            srcset="assets/title-dark.svg">
+    <img src="assets/title-light.svg"
+         height="48" alt="vw-exec">
+  </picture>
+</h1>
 
 Run a command with secrets from a Vaultwarden vault in its environment, without the secrets ever
 appearing on vw-exec's own output.
