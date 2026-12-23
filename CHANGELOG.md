@@ -6,7 +6,7 @@ Load on a normal Hermes install.
 
 - The plugin imported `yaml`, but Hermes doesn't bundle PyYAML, so the plugin failed to
   load. It now imports `safe_load` from Hermes' own `hermes_yaml` module. File reads pass
-  `encoding="utf-8"` explicitly. The script is unchanged.
+  `encoding="utf-8"` explicitly. The script is unchanged apart from its version.
 
 ## 0.2.1 (2026-12-21)
 

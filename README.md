@@ -105,7 +105,7 @@ where the one-liner stops being enough:
    checksum:
 
    ```sh
-   v=0.2.1
+   v=0.2.2
    curl -fsSLO "https://github.com/pjrobot/vw-exec/releases/download/v$v/vw-exec"
    curl -fsSLO "https://github.com/pjrobot/vw-exec/releases/download/v$v/vw-exec.sha256"
    sha256sum -c vw-exec.sha256
@@ -339,7 +339,7 @@ What has been checked:
     command's environment;
   - two runs at once, with a cached session.
 
-  Two logins racing for the lock were tested only against the stub. The script in 0.2.0 and 0.2.1 is
+  Two logins racing for the lock were tested only against the stub. The script in 0.2.0 to 0.2.2 is
   the same apart from its version line.
 - **Hermes plugin, 0.2.0:** `hermes plugins validate` passes, with a `safe` security scan, on
   Hermes Agent v1.0.7 (as `hermes --version` reports it). Installed there from GitHub, its
