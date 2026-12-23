@@ -21,7 +21,7 @@ RUN set -eux; \
 # vw-exec, from a release. Pin the version and the sha256 published beside it
 # (vw-exec.sha256 on https://github.com/pjrobot/vw-exec/releases), after reading
 # that version's script.
-ARG VW_EXEC_VERSION=0.2.1
+ARG VW_EXEC_VERSION=0.2.2
 ARG VW_EXEC_SHA256=<sha256 from vw-exec.sha256 in the v${VW_EXEC_VERSION} release>
 RUN set -eux; \
     curl -fsSLo /usr/local/bin/vw-exec \

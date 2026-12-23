@@ -14,7 +14,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-import yaml
+from hermes_yaml import safe_load
 
 _DIR = Path(__file__).parent
 _COMMENT = re.compile(r"<!--.*?-->\s*", re.S)
@@ -27,16 +27,16 @@ _MAX_CHARS = 2000
 # The manifest name, read from plugin.yaml: the capability probe that
 # `hermes plugins validate` and plugin-catalog CI run passes register() a
 # stand-in context with only the public register_* surface.
-_NAME = yaml.safe_load((_DIR / "plugin.yaml").read_text())["name"]
+_NAME = safe_load((_DIR / "plugin.yaml").read_text(encoding="utf-8"))["name"]
 
 
 def _prompt() -> str:
-    return _COMMENT.sub("", (_DIR / "prompt.md").read_text()).strip()
+    return _COMMENT.sub("", (_DIR / "prompt.md").read_text(encoding="utf-8")).strip()
 
 
 def _frontmatter(skill_md: Path) -> dict:
-    match = _FRONTMATTER.match(skill_md.read_text())
-    return (yaml.safe_load(match.group(1)) or {}) if match else {}
+    match = _FRONTMATTER.match(skill_md.read_text(encoding="utf-8"))
+    return (safe_load(match.group(1)) or {}) if match else {}
 
 
 def register(ctx):

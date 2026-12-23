@@ -26,6 +26,13 @@ rendered_prompt() {
     [ "$version" = "$newest" ]
 }
 
+@test "the script and plugin versions match" {
+    version=$(sed -n 's/^version: *//p' "$PLUGIN/plugin.yaml")
+    script=$(sed -n 's/^_vw_version=//p' "$ROOT/vw-exec")
+    [ -n "$script" ]
+    [ "$script" = "$version" ]
+}
+
 @test "the prompt section fits under _MAX_CHARS" {
     max=$(sed -n 's/^_MAX_CHARS = \([0-9]*\)$/\1/p' "$PLUGIN/__init__.py")
     chars=$(rendered_prompt | wc -m)
