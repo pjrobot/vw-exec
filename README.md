@@ -369,6 +369,10 @@ Both run in CI on every push and pull request, with the tool versions pinned in
 it, and a test that the value still doesn't leak. [CLAUDE.md](CLAUDE.md) lists the rules the code
 relies on. The changes in each release are in [CHANGELOG.md](CHANGELOG.md).
 
+## Hermes secret isolation
+
+The [Hermes secret isolation design](docs/hermes-secret-isolation.md) explains why the sandbox still uses `vw-exec`, what current Hermes plugin and terminal APIs do and do not provide, and the runtime primitive needed to change that.
+
 ## Licence
 
 MIT. See [LICENSE](LICENSE).
