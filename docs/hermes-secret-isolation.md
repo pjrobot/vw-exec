@@ -17,6 +17,8 @@ Hermes' public plugin and terminal interfaces provide useful pieces, but not the
 
 There is an existing merged upstream implementation, [PR #142008](https://github.com/NousResearch/hermes-agent/pull/142008), for `ctx.register_session_env`; it addresses per-session values for local child processes, not secret injection into a single remote-backend invocation. The precise missing hook is a public terminal-runtime/SDK operation to supply a secret environment override to one selected invocation on remote backends, without putting the value in model-visible arguments, argv, logs, or persistent records. Upstream issue [#175829](https://github.com/NousResearch/hermes-agent/issues/175829) now tracks that request; it is distinct from [PR #142008](https://github.com/NousResearch/hermes-agent/pull/142008), which covers per-session values for local child processes.
 
+Part of this is already proposed upstream. Open [PR #56937](https://github.com/NousResearch/hermes-agent/pull/56937) adds single-use `secret://` references that one foreground `terminal` command can take as environment values, on the local and Docker backends. The value there comes from a masked prompt to the user, so issue #175829 asks for a public way for a plugin to register a value and get the same kind of reference.
+
 | Option | Assessment |
 | --- | --- |
 | Keep using `vw-exec` in the sandbox | Available today; credentials remain in the sandbox environment, but `vw-exec` strips them from the child command and injects only requested item passwords. This is the current, documented trade-off. |
